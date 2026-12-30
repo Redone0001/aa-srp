@@ -8,6 +8,7 @@ from typing import Any
 
 # Django
 from django import forms
+from django.db.models import Q
 from django.forms import ModelForm
 from django.utils.functional import Promise
 from django.utils.safestring import mark_safe
@@ -21,6 +22,7 @@ from allianceauth.services.hooks import get_extension_logger
 from aasrp.app_settings import killboard_settings
 from aasrp.constants import KILLBOARD_DATA
 from aasrp.helper.user import get_ui_characters_for_user
+from aasrp.integrations import doctrines_for, staging_locations
 from aasrp.models import (
     FleetType,
     RequestComment,
@@ -103,7 +105,124 @@ def sanitize_cleaned_data(cleaned_data: dict[str, Any] | None) -> dict[str, Any]
     return cleaned_data
 
 
-class SrpLinkForm(ModelForm):
+class LinkOptionsMixin:
+    """Shared link options. An AAR-only update must not reset its audience or staging."""
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.unavailable_selections = set()
+        editing = bool(self.instance.pk)
+        if user is None or (
+            editing
+            and self.instance.creator_id != user.pk
+            and not user.has_perm("aasrp.manage_srp")
+        ):
+            self.fields.pop("allowed_groups", None)
+            return
+        self._configure_groups(user)
+
+        doctrines = doctrines_for(user)
+        if doctrines is not None:
+            self.fields["linked_doctrine"] = forms.ModelChoiceField(
+                queryset=doctrines,
+                label=_("Fittings doctrine"),
+                required=False,
+                empty_label=_("Match by doctrine name"),
+                help_text=_(
+                    "Select a doctrine if the fleet uses a different name. The lost hull determines which fits are checked."
+                ),
+                initial=self.instance.fittings_doctrine_id,
+            )
+        locations = staging_locations(user) if doctrines is not None else None
+        if locations is not None:
+            self.fields["staging"] = forms.ModelChoiceField(
+                queryset=locations,
+                label=_("Staging market"),
+                required=False,
+                empty_label=_("Use the default staging structure"),
+                initial=self.instance.staging_location_id,
+                help_text=_(
+                    "Use sell orders at this structure for the suggested reimbursement."
+                ),
+            )
+        # A retired or hidden option stays private but can be replaced.
+        for key in ("linked_doctrine", "staging"):
+            field = self.fields.get(key)
+            if (
+                editing
+                and field
+                and field.initial
+                and not field.queryset.filter(pk=field.initial).exists()
+            ):
+                self.unavailable_selections.add(key)
+                field.empty_label = _("Keep unavailable selection")
+        self.order_fields(
+            [
+                "srp_name",
+                "fleet_time",
+                "fleet_type",
+                "fleet_doctrine",
+                "linked_doctrine",
+                "staging",
+                "aar_link",
+                "debrief_link",
+                "allowed_groups",
+            ]
+        )
+
+    def _configure_groups(self, user):
+        editing = bool(self.instance.pk)
+        self.lost_groups = (
+            editing
+            and self.instance.group_restricted
+            and not self.instance.allowed_groups.exists()
+        )
+        if (
+            editing
+            and self.is_bound
+            and not ("audience_present" in self.data or "allowed_groups" in self.data)
+        ):
+            self.fields.pop("allowed_groups")
+            return
+        groups = self.fields["allowed_groups"]
+        choices = groups.queryset
+        if not user.has_perm("aasrp.manage_srp"):
+            choices = choices.filter(
+                Q(pk__in=user.groups.values("pk"))
+                | Q(authgroup__hidden=False, authgroup__internal=False)
+            )
+            if (
+                editing
+                and self.instance.allowed_groups.exclude(pk__in=choices).exists()
+            ):
+                # Only a manager can change an audience containing hidden groups.
+                self.fields.pop("allowed_groups")
+                return
+        groups.queryset = choices.order_by("name")
+        groups.widget = forms.CheckboxSelectMultiple(choices=groups.choices)
+
+    def save(self, commit=True):
+        if "allowed_groups" in self.cleaned_data:
+            self.instance.group_restricted = bool(
+                self.cleaned_data["allowed_groups"]
+            ) or (self.lost_groups and not self.data.get("reopen_to_all"))
+        for field, attr in (
+            ("linked_doctrine", "fittings_doctrine_id"),
+            ("staging", "staging_location_id"),
+        ):
+            if field in self.cleaned_data and field in self.data:
+                if (
+                    field in self.unavailable_selections
+                    and not self.cleaned_data[field]
+                ):
+                    continue
+                setattr(
+                    self.instance, attr, getattr(self.cleaned_data[field], "pk", None)
+                )
+        return super().save(commit=commit)
+
+
+class SrpLinkForm(LinkOptionsMixin, ModelForm):
     """
     Form for creating a new SRP link.
     """
@@ -121,6 +240,7 @@ class SrpLinkForm(ModelForm):
             "fleet_doctrine",
             "aar_link",
             "debrief_link",
+            "allowed_groups",
         ]
         labels = {
             "srp_name": get_mandatory_form_label_text(text=_("Fleet name")),
@@ -163,7 +283,7 @@ class SrpLinkForm(ModelForm):
         return sanitize_cleaned_data(cleaned_data)
 
 
-class SrpLinkUpdateForm(ModelForm):
+class SrpLinkUpdateForm(LinkOptionsMixin, ModelForm):
     """
     Form for updating an existing SRP link.
     """
@@ -174,7 +294,7 @@ class SrpLinkUpdateForm(ModelForm):
         """
 
         model = SrpLink
-        fields = ["aar_link", "debrief_link"]
+        fields = ["aar_link", "debrief_link", "allowed_groups"]
         labels = {
             "aar_link": _("Public AAR/BR link (optional)"),
             "debrief_link": _("Internal debrief link (optional)"),

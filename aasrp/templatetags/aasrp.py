@@ -17,6 +17,8 @@ from allianceauth.services.hooks import get_extension_logger
 # AA SRP
 from aasrp.helper.icons import dashboard_action_icons, get_srp_request_action_icons
 from aasrp.helper.srp_data import get_first_line
+from aasrp.integrations import can_use_fittings
+from aasrp.managers import can_review
 from aasrp.models import SrpLink
 from aasrp.providers.applogger import AppLogger
 
@@ -161,13 +163,16 @@ def srp_request_action_icons(context, srp_link, srp_request):
 
     request = context["request"]
 
-    if not any(
-        request.user.has_perm(permission)
-        for permission in ("aasrp.manage_srp", "aasrp.manage_srp_requests")
-    ):
+    if not can_review(request.user):
         return ""
 
     return mark_safe(get_srp_request_action_icons(request, srp_link, srp_request))
+
+
+@register.simple_tag
+def show_fit_review(user):
+    """Only show the review shortcut to staff with Fittings access."""
+    return can_review(user) and can_use_fittings(user)
 
 
 @register.filter

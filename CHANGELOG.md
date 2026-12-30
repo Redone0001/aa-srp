@@ -46,7 +46,24 @@ Section Order:
 ### Miscellaneous
 -->
 
-<!-- Your changes go here -->
+## 5.14.2+fork.1 - 2026-12-30
+
+### Added
+
+- Optional group restrictions on SRP links. Membership in any selected group
+  permits claims. Restricted links are hidden from other pilots and checked
+  on direct submissions and reassignment.
+- Optional Fittings doctrine comparison with rack and quantity checks,
+  highlighted differences and a choice of fits for the lost hull.
+- Optional Market Tracker staging prices and a copyable, reviewer-only SRP
+  suggestion using the hull, eligible equipment and net Platinum insurance.
+- Equipment snapshots for new claims and on-demand retrieval for older claims.
+  Migration `0013` preserves existing links and payouts.
+
+### Security
+
+- Limit claim details to authorised reviewers and the eligible requester.
+  Discord team alerts for restricted links omit the link code and claim details.
 
 ## [5.14.2] - 2026-12-09
 

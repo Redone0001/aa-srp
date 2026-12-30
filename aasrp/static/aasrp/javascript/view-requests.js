@@ -531,7 +531,6 @@ $(document).ready(() => {
 
     /*  Modals
     --------------------------------------------------------------------------------- */
-    const modalSrpRequestDetails = $('#srp-request-details');
     const modalSrpRequestAccept = $('#srp-request-accept');
     const modalSrpRequestBulkAccept = $('#srp-request-bulk-accept');
     const modalSrpRequestAcceptRejected = $('#srp-request-accept-rejected');
@@ -540,26 +539,6 @@ $(document).ready(() => {
     const modalSrpChangeLink = $('#srp-request-change-link');
     const modalSrpRequestBulkRemove = $('#srp-request-bulk-remove');
     const modalFormfieldErrorClasses = 'aa-callout aa-callout-danger aasrp-form-field-errors clearfix';
-
-    /**
-     * Modal: SRP request details
-     */
-    modalSrpRequestDetails
-        .on('show.bs.modal', (event) => {
-            const button = $(event.relatedTarget);
-            const url = button.data('link');
-
-            fetchGet({url: url, responseIsJson: false})
-                .then((data) => {
-                    modalSrpRequestDetails.find('.modal-body').html(data);
-                })
-                .catch((error) => {
-                    console.error(`Error: ${error.message}`);
-                });
-        })
-        .on('hide.bs.modal', () => {
-            modalSrpRequestDetails.find('.modal-body').text('');
-        });
 
     /**
      * Modal: Accept SRP request

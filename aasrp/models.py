@@ -25,7 +25,7 @@ from allianceauth.framework.api.user import (
 from allianceauth.groupmanagement.models import Group
 
 # AA SRP
-from aasrp.managers import SettingManager, SrpRequestManager
+from aasrp.managers import SettingManager, SrpLinkQuerySet, SrpRequestManager
 
 
 class AaSrp(models.Model):
@@ -118,6 +118,19 @@ class SrpLink(models.Model):
     fleet_doctrine = models.CharField(
         max_length=254, default="", verbose_name=_("Doctrine")
     )
+    allowed_groups = models.ManyToManyField(
+        Group, blank=True, related_name="+", verbose_name=_("Eligible groups")
+    )
+    # Keep a restricted link closed if Auth deletes its last selected group.
+    # Older app processes can still create unrestricted links during a rolling upgrade.
+    group_restricted = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
+    # Optional applications must not be dependencies of SRP migrations.
+    fittings_doctrine_id = models.PositiveBigIntegerField(null=True, editable=False)
+    staging_location_id = models.PositiveBigIntegerField(null=True, editable=False)
+
+    objects = SrpLinkQuerySet.as_manager()
     fleet_type = models.ForeignKey(
         to=FleetType,
         related_name="+",
@@ -285,7 +298,7 @@ class SrpLink(models.Model):
         )
 
     @staticmethod
-    def total_srp_cost() -> int:
+    def total_srp_cost(user=None) -> int:
         """
         Calculate the total payout amount for all approved SRP requests across all SRP links.
 
@@ -293,12 +306,8 @@ class SrpLink(models.Model):
         :rtype: int
         """
 
-        return (
-            SrpLink.objects.aggregate(total=models.aggregates.Sum("total_cost"))[
-                "total"
-            ]
-            or 0
-        )
+        links = SrpLink.objects if user is None else SrpLink.objects.for_user(user)
+        return links.aggregate(total=models.Sum("total_cost"))["total"] or 0
 
     @staticmethod
     def pending_srp_cost() -> int:
@@ -427,6 +436,8 @@ class SrpRequest(models.Model):
     loss_amount = models.PositiveBigIntegerField(
         default=0, verbose_name=_("Loss amount")
     )
+    # None means the killmail did not include equipment. [] means an empty hull.
+    fitted_items = models.JSONField(null=True, editable=False)
     post_time = models.DateTimeField(
         default=timezone.now, verbose_name=_("Request time")
     )

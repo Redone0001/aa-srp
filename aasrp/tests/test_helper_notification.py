@@ -29,6 +29,7 @@ class TestNotifySrpTeam(BaseTestCase):
         srp_request.ship.name = "Test Ship"
         srp_request.killboard_link = "https://zkillboard.com/kill/123456/"
         srp_request.srp_link.srp_code = "SRP123"
+        srp_request.srp_link.group_restricted = False
 
         with (
             patch("aasrp.models.Setting.objects.get_setting", return_value=123456789),
@@ -106,6 +107,7 @@ class TestNotifySrpTeam(BaseTestCase):
                 "aasrp.helper.notification.send_message_to_discord_channel"
             ) as mock_send,
         ):
+            srp_request.srp_link.group_restricted = False
             notify_srp_team(srp_request)
 
             mock_render.assert_called_once()

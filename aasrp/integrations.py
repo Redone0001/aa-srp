@@ -1,0 +1,78 @@
+"""Access to optional AA applications. No cross-app foreign keys or startup imports."""
+
+# Django
+from django.apps import apps
+from django.db.models import Q
+
+
+def can_use_fittings(user):
+    return apps.is_installed("fittings") and user.has_perm("fittings.access_fittings")
+
+
+def doctrines_for(user):
+    """Match Fittings' doctrine category visibility, including uncategorised doctrines."""
+    if not can_use_fittings(user):
+        return None
+    doctrines = apps.get_model("fittings", "Doctrine").objects.all()
+    if not user.has_perm("fittings.manage"):
+        doctrines = doctrines.filter(
+            Q(category__groups__isnull=True) | Q(category__groups__in=user.groups.all())
+        ).distinct()
+    return doctrines.order_by("name", "pk")
+
+
+def doctrine_for_link(user, link):
+    doctrines = doctrines_for(user)
+    if doctrines is None:
+        return None
+    if link.fittings_doctrine_id:
+        return doctrines.filter(pk=link.fittings_doctrine_id).first()
+    # Existing links have a free text label. Never pick an arbitrary duplicate.
+    matches = list(doctrines.filter(name__iexact=link.fleet_doctrine.strip())[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
+def fits_for(user, doctrine, ship_id):
+    """Apply Fittings' access rules to the fit itself and all its doctrines."""
+    fits = doctrine.fittings.filter(ship_type_id=ship_id)
+    if not user.has_perm("fittings.manage"):
+        categories = apps.get_model("fittings", "Category").objects.filter(
+            Q(groups__isnull=True) | Q(groups__in=user.groups.all())
+        )
+        # An uncategorised doctrine may still include a group-restricted fit.
+        public = fits.exclude(
+            Q(category__groups__isnull=False)
+            | Q(doctrines__category__groups__isnull=False)
+        )
+        fits = fits.filter(
+            Q(pk__in=public)
+            | Q(category__in=categories)
+            | Q(doctrines__category__in=categories)
+        ).distinct()
+    return fits.prefetch_related("items").order_by("pk")
+
+
+def staging_locations(user):
+    if not apps.is_installed("markettracker") or not user.has_perm(
+        "markettracker.basic_access"
+    ):
+        return None
+    return (
+        apps.get_model("markettracker", "TrackedLocation")
+        .objects.filter(is_active=True, scope="structure")
+        .order_by("-is_default", "name", "pk")
+    )
+
+
+def staging_for_link(user, link):
+    locations = staging_locations(user)
+    if locations is None:
+        return None
+    if link.staging_location_id:
+        return locations.filter(pk=link.staging_location_id).first()
+    choices = list(locations[:2])
+    if len(choices) == 1 or (
+        choices and choices[0].is_default and not choices[1].is_default
+    ):
+        return choices[0]
+    return None

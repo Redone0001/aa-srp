@@ -60,7 +60,11 @@ if os.environ.get("USE_MYSQL", True) is True:
     }
 
 # Add any additional apps to this list.
-INSTALLED_APPS += [PACKAGE, "eve_sde", "fittings"]
+INSTALLED_APPS += [PACKAGE, "eve_sde"]
+if os.environ.get("AASRP_TEST_FITTINGS", "1") == "1":
+    INSTALLED_APPS.append("fittings")
+    if os.environ.get("AASRP_TEST_MARKETTRACKER") == "1":
+        INSTALLED_APPS += ["eveuniverse", "markettracker"]
 
 # By default, apps are prevented from having public views for security reasons.
 # If you want to allow specific apps to have public views,

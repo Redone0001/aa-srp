@@ -27,6 +27,7 @@ from allianceauth.framework.api.user import (
 from allianceauth.services.hooks import get_extension_logger
 
 # AA SRP
+from aasrp.fit_review import build_review, load_equipment
 from aasrp.form import (
     SrpRequestAcceptForm,
     SrpRequestAcceptRejectedForm,
@@ -41,6 +42,7 @@ from aasrp.helper.user import (
     get_ui_token_for_user,
     get_user_settings,
 )
+from aasrp.managers import can_review
 from aasrp.models import RequestComment, Setting, SrpLink, SrpRequest
 from aasrp.providers.applogger import AppLogger
 from aasrp.providers.esi import esi
@@ -71,14 +73,33 @@ def srp_request_additional_information(
 
     # Retrieve the SRP request based on the provided SRP code and request code
     try:
-        srp_request = SrpRequest.objects.prefetch_related(
-            "insurance", "character", "ship"
-        ).get(srp_link__srp_code=srp_code, request_code=srp_request_code)
+        reviewer = can_review(request.user)
+        requests = SrpRequest.objects.select_related(
+            "character", "ship", "srp_link"
+        ).prefetch_related("insurance")
+        if not reviewer:
+            requests = requests.filter(
+                creator=request.user,
+                srp_link__in=SrpLink.objects.for_user(request.user),
+            )
+        srp_request = requests.get(
+            srp_link__srp_code=srp_code, request_code=srp_request_code
+        )
     except SrpRequest.DoesNotExist:
         return HttpResponseNotFound("SRP request not found")
 
     # Fetch insurance information related to the SRP request
-    insurance_information = srp_request.insurance.filter(srp_request=srp_request)
+    insurance_information = srp_request.insurance.all()
+    review = None
+    if reviewer:
+        review = build_review(srp_request, request.user, request.GET.get("fit"))
+        if request.method == "POST" and review and review.get("load_items"):
+            load_equipment(srp_request)
+            review = build_review(srp_request, request.user)
+            if review and review.get("load_items"):
+                review["error"] = _(
+                    "No verified equipment was returned. Try again later."
+                )
 
     # Format the character name with a portrait for display
     character = get_formatted_character_name(
@@ -122,6 +143,7 @@ def srp_request_additional_information(
         "request_status_banner_alert_level": request_status_banner_alert_level,
         "request_status": srp_request.get_request_status_display(),
         "insurance_information": insurance_information,
+        "review": review,
         "request_history": request_history,
     }
 
@@ -828,10 +850,10 @@ def get_srp_links(request: WSGIRequest, status: str | None = None) -> JsonRespon
                     status=400,
                 )
 
-        srp_links = (
-            SrpLink.objects.filter(srp_status=status_value)
-            if status_value is not None
-            else SrpLink.objects.filter(srp_status=SrpLink.Status.ACTIVE)
+        srp_links = SrpLink.objects.for_user(request.user).filter(
+            srp_status=(
+                status_value if status_value is not None else SrpLink.Status.ACTIVE
+            )
         )
         srp_links = srp_links.values(
             "srp_code",
@@ -876,7 +898,6 @@ def srp_request_change_srp_link(
     if request.method == "POST":
         request_body = json.loads(request.body)
         new_hash = request_body.get("newSrpLink")
-        new_srp_link = SrpLink.objects.get(srp_code=new_hash)
 
         logger.debug(
             "Received request to change SRP link for SRP request %s to %s",
@@ -888,6 +909,21 @@ def srp_request_change_srp_link(
             srp_request = SrpRequest.objects.get(
                 request_code=srp_request_code, srp_link__srp_code=srp_code
             )
+            targets = SrpLink.objects
+            if srp_request.creator_id:
+                targets = targets.for_user(srp_request.creator, submissions=True)
+            else:
+                targets = targets.filter(
+                    group_restricted=False, allowed_groups__isnull=True
+                )
+            new_srp_link = targets.filter(srp_code=new_hash).first()
+            if new_srp_link is None:
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "message": _("The pilot is not eligible for that SRP link."),
+                    }
+                )
             srp_request.srp_link = new_srp_link
             srp_request.save()
         except SrpRequest.DoesNotExist:

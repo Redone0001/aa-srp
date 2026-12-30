@@ -1,0 +1,117 @@
+{% load humanize i18n l10n %}
+
+<section class="aasrp-review mb-4" aria-labelledby="aasrp-review-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h5 id="aasrp-review-title" class="m-0">{% translate "Fit review" %}</h5>
+        {% if review.fit %}
+            {% if review.differences %}
+                <span class="aasrp-check is-wrong">{% blocktranslate count count=review.differences %}{{ count }} discrepancy{% plural %}{{ count }} discrepancies{% endblocktranslate %}</span>
+            {% else %}
+                <span class="aasrp-check">{% translate "Fit matches" %}</span>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    {% if review.doctrine %}
+        <p class="mb-2">
+            <a href="{% url 'fittings:view_doctrine' review.doctrine.pk %}" target="_blank" rel="noopener">{{ review.doctrine.name }}</a>
+            {% if review.fit %}
+                <span aria-hidden="true"> / </span>
+                <a href="{% url 'fittings:view_fit' review.fit.pk %}" target="_blank" rel="noopener">{{ review.fit.name }}</a>
+            {% endif %}
+        </p>
+    {% endif %}
+    {% if review.error %}
+        <p class="mb-2">{{ review.error }}</p>
+        {% if review.load_items %}
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-load-equipment>{% translate "Load killmail equipment" %}</button>
+        {% endif %}
+    {% else %}
+        {% if review.fits|length > 1 %}
+            <label for="aasrp-compare-fit" class="small">{% translate "Compare another fit for this hull" %}</label>
+            <select id="aasrp-compare-fit" class="form-select mb-3">
+                {% for fit in review.fits %}
+                    <option value="{{ fit.pk|unlocalize }}"{% if fit.pk == review.fit.pk %} selected{% endif %}>{{ fit.name }}{% if forloop.first %} · {% translate "Closest match" %}{% endif %}</option>
+                {% endfor %}
+            </select>
+        {% endif %}
+        <div class="aasrp-quote">
+            {% if review.location %}
+                <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                    <div>
+                        <div class="small fw-bold">{% translate "Suggested SRP" %}</div>
+                        {% if review.amount != None %}
+                            <strong class="fs-4" data-suggestion>{{ review.amount|intcomma }} ISK</strong>
+                        {% else %}
+                            <strong>{% translate "Manual review required" %}</strong>
+                        {% endif %}
+                    </div>
+                    {% if review.amount != None %}
+                        <button class="btn btn-sm aasrp-copy" type="button" data-amount="{{ review.amount|unlocalize }}" data-success="{% translate 'Copied' %}" data-failure="{% translate 'Select the amount to copy it manually' %}">
+                            <i class="fa-regular fa-copy me-1" aria-hidden="true"></i> {% translate "Copy ISK" %}
+                        </button>
+                    {% endif %}
+                </div>
+                <div class="small" role="status" data-copy-status></div>
+                <p class="small my-2">
+                    {% translate "Sell orders at" %}
+                    <a href="{% url 'markettracker:list_items' %}?loc={{ review.location.pk|unlocalize }}" target="_blank" rel="noopener">{{ review.location.name }}</a>
+                </p>
+                <dl class="aasrp-breakdown mb-0">
+                    <dt>{{ ship_type }}</dt>
+                    <dd>{% if review.hull.short %}{% translate "No sell order" %}{% else %}{{ review.hull.cost|floatformat:"2g" }} ISK{% endif %}</dd>
+                    <dt>{% translate "Eligible modules" %}</dt>
+                    <dd>{% if review.fitted_total != None %}{{ review.fitted_total|floatformat:"2g" }} ISK{% else %}{% translate "Insufficient stock" %}{% endif %}</dd>
+                    <dt>{% translate "Platinum payout less premium" %}</dt>
+                    <dd>{% if review.platinum %}− {{ review.deduction|floatformat:"2g" }} ISK{% else %}{% translate "Unavailable" %}{% endif %}</dd>
+                </dl>
+                {% if review.platinum %}
+                    <div class="small text-end">{{ review.platinum.insurance_payout|floatformat:"2g" }} − {{ review.platinum.insurance_cost|floatformat:"2g" }} ISK</div>
+                {% endif %}
+                {% if review.shortage %}
+                    <p class="mt-2 mb-0 fw-bold">{% translate "There are too few sell orders to price this replacement." %}</p>
+                {% endif %}
+                {% if not review.platinum %}
+                    <p class="mt-2 mb-0 fw-bold">{% translate "The killmail has no recorded Platinum insurance quote." %}</p>
+                {% endif %}
+            {% else %}
+                {{ review.market_error }}
+            {% endif %}
+        </div>
+
+        <p class="small mt-3 mb-2">{% translate "Only matching high, mid, low, rig and subsystem items count. Cargo, charges, drones and excess quantities are excluded." %}</p>
+        <table class="aasrp-comparison">
+            <thead>
+                <tr>
+                    <th scope="col">{% translate "Module" %}</th>
+                    <th scope="col">{% translate "Required" %}</th>
+                    <th scope="col">{% translate "Fitted" %}</th>
+                    <th scope="col">{% translate "Eligible" %}</th>
+                    {% if review.location %}<th scope="col">{% translate "Cost (ISK)" %}</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in review.rows %}
+                    <tr{% if row.different %} class="is-wrong"{% endif %}>
+                        <th scope="row">
+                            <span class="small d-block">{{ row.rack }} · {{ row.status }}</span>
+                            {{ row.name }}
+                        </th>
+                        <td data-label="{% translate 'Required' %}">{{ row.expected }}</td>
+                        <td data-label="{% translate 'Fitted' %}">{{ row.actual }}</td>
+                        <td data-label="{% translate 'Eligible' %}">{{ row.eligible }}</td>
+                        {% if review.location %}
+                            <td data-label="{% translate 'Cost (ISK)' %}">
+                                {% if not row.eligible %}{% translate "Excluded" %}
+                                {% elif row.short %}{% blocktranslate with count=row.short %}Short by {{ count }}{% endblocktranslate %}
+                                {% else %}{{ row.cost|floatformat:"2g" }}{% endif %}
+                            </td>
+                        {% endif %}
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="{% if review.location %}5{% else %}4{% endif %}">{% translate "No fitted modules in either list." %}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+</section>

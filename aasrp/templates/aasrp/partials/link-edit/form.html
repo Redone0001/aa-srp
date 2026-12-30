@@ -11,11 +11,12 @@
         <form action="{% url 'aasrp:edit_srp_link' srp_code %}" method="post">
             {% csrf_token %}
 
-            <fieldset class="aa-srp-edit-link-form col-md-6 col-md-offset-3">
-                {% bootstrap_form form %}
+            <fieldset class="aa-srp-edit-link-form col-12 col-lg-8 col-xl-7 mx-auto">
+                {% bootstrap_form form exclude="allowed_groups" %}
+                {% include "aasrp/partials/form/eligible-groups.html" %}
 
                 <div class="form-group aasrp-form-group text-end clearfix">
-                    {% translate "Update links" as button_text %}
+                    {% translate "Save changes" as button_text %}
                     {% bootstrap_button button_class="btn btn-primary" button_type="submit" content=button_text %}
                 </div>
             </fieldset>

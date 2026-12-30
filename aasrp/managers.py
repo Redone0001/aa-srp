@@ -30,6 +30,35 @@ from aasrp.providers.esi import ESIHandler, esi
 logger = AppLogger(my_logger=get_extension_logger(__name__))
 
 
+def can_review(user):
+    return user.has_perm("aasrp.manage_srp") or user.has_perm(
+        "aasrp.manage_srp_requests"
+    )
+
+
+class SrpLinkQuerySet(models.QuerySet):
+    """Keep the right to review or edit separate from eligibility to claim."""
+
+    def for_user(self, user, *, submissions=False):
+        # EXISTS avoids counting requests twice when two groups match.
+        groups = self.model.allowed_groups.through.objects.filter(
+            srplink_id=models.OuterRef("pk")
+        )
+        links = self.annotate(
+            can_submit=(
+                (models.Q(group_restricted=False) & ~models.Exists(groups))
+                | models.Exists(groups.filter(group_id__in=user.groups.values("pk")))
+            )
+        )
+        if submissions:
+            return links.filter(can_submit=True)
+        if can_review(user):
+            return links
+        if user.has_perm("aasrp.create_srp"):
+            return links.filter(models.Q(can_submit=True) | models.Q(creator=user))
+        return links.filter(can_submit=True)
+
+
 class SrpRequestManager(models.Manager):
     """
     Custom manager for handling SRP requests.
@@ -174,17 +203,14 @@ class SrpRequestManager(models.Manager):
         killmail_link: str, loss_value_field: str
     ) -> dict[str, int | Any]:
         """
-        Retrieve detailed killmail data, including ship type, loss value, and victim ID.
+        Retrieve the loss value, victim, ship and optional killmail equipment.
 
         :param killmail_link: The link to the killmail, from which the kill ID will be extracted.
         :type killmail_link: str
         :param loss_value_field: The field name for the loss value in the zKillboard data.
         :type loss_value_field: str
-        :return: A tuple containing the ship type ID, loss value, and victim character ID.
-                    - `ship_type_id`: The ID of the ship type involved in the killmail.
-                    - `loss_value`: The value of the loss as retrieved from zKillboard.
-                    - `victim_id`: The character ID of the victim in the killmail.
-        :rtype: dict[str, int | float | None]
+        :return: Killmail ID, ship type and value, victim ID and any item list.
+        :rtype: dict
         """
 
         killmail_id = SrpRequestManager.get_killmail_id(killmail_link=killmail_link)
@@ -251,26 +277,9 @@ class SrpRequestManager(models.Manager):
             f"Kill ID {killmail_id}: zKillboard data retrieved: {zkillboard_data}"
         )
 
-        # if (
-        #     esi_killmail := ESIHandler.result(
-        #         operation=esi.client.Killmails.GetKillmailsKillmailIdKillmailHash(
-        #             killmail_id=killmail_id,
-        #             killmail_hash=zkillboard_data.get("zkb", {}).get("hash"),
-        #         ),
-        #         use_etag=False,
-        #     )
-        # ) is None:
-        #     raise ValueError(
-        #         _(
-        #             "Unable to fetch killmail details from ESI. "
-        #             "Please try again in an hour."
-        #         )
-        #     )
-
-        # victim_id = esi_killmail.victim.character_id
-        # ship_type_id = esi_killmail.victim.ship_type_id
-        victim_id = zkillboard_data.get("victim", {}).get("character_id")
-        ship_type_id = zkillboard_data.get("victim", {}).get("ship_type_id")
+        victim = zkillboard_data.get("victim", {})
+        victim_id = victim.get("character_id")
+        ship_type_id = victim.get("ship_type_id")
         ship_value = zkillboard_data.get("zkb", {}).get(loss_value_field, 0)
 
         logger.debug(
@@ -282,6 +291,7 @@ class SrpRequestManager(models.Manager):
             "ship_type_id": ship_type_id,
             "ship_value": ship_value,
             "victim_id": victim_id,
+            "items": victim.get("items"),
         }
 
     @staticmethod

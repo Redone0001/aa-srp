@@ -1,10 +1,14 @@
 {% load aasrp humanize i18n %}
 
-<div class="alert alert-{{ request_status_banner_alert_level }}">
+<div class="alert alert-{{ request_status_banner_alert_level }}{% if review %} aasrp-review-status{% endif %}">
     <div class="text-center">
         {% translate "SRP request status" %}: <b>{{ request_status }}</b>
     </div>
 </div>
+
+{% if review %}
+    {% include "aasrp/partials/view-requests/fit-review.html" %}
+{% endif %}
 
 <div class="row modal-srp-details modal-srp-details-requester clearfix">
     <div class="col-sm-6">

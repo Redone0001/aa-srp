@@ -6,7 +6,7 @@ This module defines metadata and constants for the Ship Replacement Program (SRP
 # Django
 from django.utils.translation import gettext_lazy as _
 
-__version__ = "5.14.2"
+__version__ = "5.14.2+fork.1"
 __title__ = "Ship Replacement"
 __title_translated__ = _("Ship Replacement")
 __verbose_name__ = "Ship Replacement (SRP) for Alliance Auth"
@@ -18,4 +18,4 @@ __app_name__ = "aasrp"
 __app_name_verbose__ = "AA SRP"
 __app_name_useragent__ = "AaSrp"
 
-__github_url__ = f"https://github.com/ppfeufer/{__package_name__}"
+__github_url__ = f"https://github.com/Redone0001/{__package_name__}"

@@ -3,11 +3,8 @@ Tests for aasrp/views/general.py
 """
 
 # Standard Library
-import importlib
-import sys
-import types
-from contextlib import ExitStack
 from http import HTTPStatus
+from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 
 # Third Party
@@ -15,6 +12,7 @@ import requests
 from eve_sde.models import ItemType
 
 # Django
+from django.apps import apps
 from django.contrib.messages import get_messages
 from django.test import Client
 from django.urls import reverse
@@ -35,93 +33,6 @@ from aasrp.tests.utils import create_fake_user, random_id
 from aasrp.views.general import _save_srp_request
 
 MODULE = "aasrp.views.general"
-
-
-class TestGeneralModuleOptionalFittingsImport(BaseTestCase):
-    """
-    Tests for optional Doctrine import in aasrp.views.general.
-    """
-
-    def _import_general_module_with_fittings_state(
-        self, fittings_is_installed: bool, include_fittings_module: bool = False
-    ):
-        """
-        Import aasrp.views.general with a controlled fittings installation state.
-
-        :param fittings_is_installed:
-        :type fittings_is_installed:
-        :param include_fittings_module:
-        :type include_fittings_module:
-        :return:
-        :rtype:
-        """
-
-        original_module = sys.modules.get(MODULE)
-        sys.modules.pop(MODULE, None)
-
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch(
-                    "aasrp.app_settings.fittings_installed",
-                    return_value=fittings_is_installed,
-                )
-            )
-
-            if include_fittings_module:
-                fake_fittings_module = types.ModuleType("fittings")
-                fake_fittings_models_module = types.ModuleType("fittings.models")
-
-                class FakeDoctrine:
-                    pass
-
-                fake_fittings_models_module.Doctrine = FakeDoctrine
-
-                stack.enter_context(
-                    patch.dict(
-                        sys.modules,
-                        {
-                            "fittings": fake_fittings_module,
-                            "fittings.models": fake_fittings_models_module,
-                        },
-                    )
-                )
-
-            imported_module = importlib.import_module(MODULE)
-
-        sys.modules.pop(MODULE, None)
-        if original_module is not None:
-            sys.modules[MODULE] = original_module
-
-        return imported_module
-
-    def test_imports_doctrine_when_fittings_is_installed(self):
-        """
-        Test that Doctrine is imported when fittings is installed.
-
-        :return:
-        :rtype:
-        """
-
-        imported_module = self._import_general_module_with_fittings_state(
-            fittings_is_installed=True, include_fittings_module=True
-        )
-
-        self.assertTrue(hasattr(imported_module, "Doctrine"))
-        self.assertEqual(imported_module.Doctrine.__name__, "FakeDoctrine")
-
-    def test_does_not_import_doctrine_when_fittings_is_not_installed(self):
-        """
-        Test that Doctrine is not imported when fittings is not installed.
-
-        :return:
-        :rtype:
-        """
-
-        imported_module = self._import_general_module_with_fittings_state(
-            fittings_is_installed=False
-        )
-
-        self.assertFalse(hasattr(imported_module, "Doctrine"))
 
 
 class BaseViewsTestCase(BaseTestCase):
@@ -383,52 +294,29 @@ class TestSrpLinkAddView(BaseTestCase):
 
         self.assertNotEqual(response.status_code, 200)
 
-    @patch(MODULE + ".Doctrine.objects.all")
-    @patch(MODULE + ".fittings_installed", return_value=True)
-    def test_srp_link_add_includes_doctrines_when_fittings_is_installed(
-        self, _mock_fittings_installed, mock_doctrine_all
-    ):
-        """
-        Test that doctrines are added to the context when fittings is installed.
+    @skipUnless(apps.is_installed("fittings"), "Fittings optional")
+    def test_srp_link_add_lists_permitted_doctrines(self):
+        # Third Party
+        from fittings.models import Doctrine
 
-        :return:
-        :rtype:
-        """
-
-        expected_doctrines = [{"name": "Alpha Doctrine"}, {"name": "Bravo Doctrine"}]
-
-        mock_queryset = MagicMock()
-        mock_values_qs = MagicMock()
-        mock_values_qs.order_by.return_value = expected_doctrines
-        mock_queryset.values.return_value = mock_values_qs
-        mock_doctrine_all.return_value = mock_queryset
-
+        AuthUtils.add_permission_to_user_by_name("fittings.access_fittings", self.user)
+        Doctrine.objects.create(name="Bravo Doctrine")
+        Doctrine.objects.create(name="Alpha Doctrine")
         response = self.client.get(reverse("aasrp:add_srp_link"))
+        self.assertEqual(
+            list(response.context["doctrines"]),
+            [{"name": "Alpha Doctrine"}, {"name": "Bravo Doctrine"}],
+        )
 
-        self.assertEqual(response.status_code, HTTPStatus.OK)
-        self.assertIn("doctrines", response.context)
-        self.assertEqual(response.context["doctrines"], expected_doctrines)
-        mock_doctrine_all.assert_called_once_with()
-        mock_queryset.values.assert_called_once_with("name")
-        mock_values_qs.order_by.assert_called_once_with("name")
-
-    @patch(MODULE + ".Doctrine.objects.all")
-    @patch(MODULE + ".fittings_installed", return_value=False)
-    def test_srp_link_add_omits_doctrines_when_fittings_is_not_installed(
-        self, _mock_fittings_installed, mock_doctrine_all
-    ):
-        """
-        Test that doctrines are not added to the context when fittings is not installed.
-
-        :return:
-        :rtype:
-        """
-
+    @patch("aasrp.form.doctrines_for", return_value=None)
+    def test_srp_link_add_omits_doctrines_when_fittings_is_not_installed(self, _mock):
         response = self.client.get(reverse("aasrp:add_srp_link"))
-
-        self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertNotIn("doctrines", response.context)
-        mock_doctrine_all.assert_not_called()
+        self.assertNotContains(response, 'name="linked_doctrine"')
+
+    def test_srp_link_add_omits_doctrines_without_fittings_access(self):
+        response = self.client.get(reverse("aasrp:add_srp_link"))
+        self.assertNotIn("doctrines", response.context)
 
 
 class TestSrpLinkEditView(BaseTestCase):
@@ -1218,7 +1106,12 @@ class TestSaveSrpRequest(BaseTestCase):
             username="save_srp_user", password="password"
         )
         self.request = MagicMock(user=self.user)
-        self.srp_link = MagicMock(srp_name="Test Fleet", srp_code="TESTCODE")
+        self.srp_link = SrpLink.objects.create(
+            srp_name="Test Fleet",
+            srp_code="TESTCODE",
+            creator=self.user,
+            fleet_time=timezone.now(),
+        )
         self.killmail_link = "https://zkillboard.com/kill/12345678/"
         self.ship_type_id = 123
         self.ship_value = 1000000

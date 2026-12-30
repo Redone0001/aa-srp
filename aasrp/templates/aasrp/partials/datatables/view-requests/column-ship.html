@@ -1,5 +1,13 @@
-{% load evelinks %}
+{% load aasrp evelinks i18n %}
 
 <a href="{{ row.killboard_link }}" target="_blank">
     <img class="aasrp-evetype-icon rounded" src="{{ row.ship.pk|type_render_url:32 }}" alt="{{ row.ship.name }}" loading="lazy"><span>{{ row.ship.name }}</span>
 </a>
+{% show_fit_review request.user as can_review_fit %}
+{% if can_review_fit %}
+    <button class="btn btn-sm d-block mt-1 aasrp-review-fit" type="button"
+            data-bs-toggle="modal" data-bs-target="#srp-request-details"
+            data-link="{% url 'aasrp:ajax_srp_request_additional_information' row.srp_link.srp_code row.request_code %}">
+        {% translate "Review fit" %}
+    </button>
+{% endif %}

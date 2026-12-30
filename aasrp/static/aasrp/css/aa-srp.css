@@ -136,3 +136,234 @@
         }
     }
 }
+
+.aa-srp {
+    .aasrp-group-badge {
+        background-color: var(--bs-body-bg);
+        border: 1px solid currentcolor;
+        color: var(--bs-body-color);
+    }
+
+    .aasrp-review-status {
+        background-color: var(--bs-body-bg);
+        border-inline-start: 0.3rem solid var(--bs-info);
+        color: var(--bs-body-color);
+        padding: 0.55rem;
+
+        &.alert-success {
+            border-inline-start-color: var(--bs-success);
+        }
+
+        &.alert-danger {
+            border-inline-start-color: var(--bs-danger);
+        }
+    }
+
+    .aasrp-review-fit,
+    .aasrp-review [data-load-equipment] {
+        background-color: var(--bs-body-bg);
+        border: 1px solid currentcolor;
+        color: var(--bs-body-color);
+
+        &:hover,
+        &:focus-visible {
+            background-color: var(--bs-body-color);
+            color: var(--bs-body-bg);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--bs-body-color);
+            outline-offset: 2px;
+        }
+    }
+
+    .aasrp-audience,
+    .aasrp-review {
+        --srp-ink: var(--bs-body-color);
+        --srp-surface: var(--bs-body-bg);
+        --srp-soft: color-mix(in srgb, var(--srp-ink) 6%, var(--srp-surface));
+        --srp-rule: color-mix(in srgb, var(--srp-ink) 30%, var(--srp-surface));
+
+        color: var(--srp-ink);
+        overflow-wrap: anywhere;
+
+        :focus-visible {
+            outline: 2px solid var(--srp-ink);
+            outline-offset: 2px;
+        }
+    }
+
+    .aasrp-audience details,
+    .aasrp-review {
+        background-color: var(--srp-surface);
+        border: 1px solid var(--srp-rule);
+        border-radius: var(--bs-border-radius);
+    }
+
+    .aasrp-audience {
+        summary {
+            background-color: var(--srp-soft);
+            font-weight: 600;
+            padding: 0.7rem 0.9rem;
+        }
+
+        label[hidden] {
+            display: none !important;
+        }
+
+        .aasrp-group-options {
+            max-height: 15rem;
+            overflow-y: auto;
+
+            label {
+                cursor: pointer;
+
+                &:hover,
+                &:focus-within {
+                    background-color: var(--srp-soft);
+                }
+            }
+
+            input {
+                flex: none;
+                height: 1rem;
+                margin-top: 0.25rem;
+                width: 1rem;
+            }
+        }
+    }
+
+    .aasrp-review {
+        font-variant-numeric: tabular-nums;
+        padding: clamp(0.7rem, 2vw, 1.15rem);
+
+        a {
+            color: inherit;
+            text-decoration: underline;
+            text-underline-offset: 0.15em;
+        }
+
+        .aasrp-check {
+            background: rgb(211 245 229);
+            border-radius: var(--bs-border-radius);
+            color: rgb(12 73 52);
+            font-size: 0.875rem;
+            font-weight: 700;
+            padding: 0.2rem 0.5rem;
+        }
+
+        .aasrp-quote {
+            background: var(--srp-soft);
+            border-radius: var(--bs-border-radius);
+            padding: 0.9rem;
+        }
+
+        .aasrp-copy {
+            background: var(--srp-ink);
+            color: var(--srp-surface);
+            font-weight: 600;
+        }
+
+        .aasrp-breakdown {
+            display: grid;
+            gap: 0.2rem 1rem;
+            grid-template-columns: 1fr auto;
+
+            dt {
+                font-weight: normal;
+            }
+
+            dd {
+                margin: 0;
+                text-align: end;
+            }
+        }
+
+        .aasrp-comparison {
+            font-size: 0.9rem;
+            width: 100%;
+
+            th,
+            td {
+                border-bottom: 1px solid var(--srp-rule);
+                padding: 0.45rem;
+                text-align: end;
+            }
+
+            th:first-child {
+                text-align: start;
+            }
+
+            tbody th {
+                max-width: 16rem;
+            }
+
+            span {
+                font-weight: normal;
+            }
+        }
+
+        .is-wrong {
+            background: rgb(255 240 207);
+            color: rgb(101 56 0);
+
+            span {
+                font-weight: 700;
+            }
+        }
+    }
+}
+
+[data-theme="darkly"] .aa-srp .aasrp-review .is-wrong {
+    background: rgb(73 48 17);
+    color: rgb(255 228 168);
+}
+
+@media (width < 768px) {
+    .aa-srp .aasrp-review {
+        .aasrp-comparison {
+            thead {
+                clip-path: inset(50%);
+                position: absolute;
+            }
+
+            tbody,
+            tr {
+                display: block;
+            }
+
+            tr {
+                border-bottom: 1px solid var(--srp-rule);
+                padding: 0.5rem;
+            }
+
+            tbody th,
+            td {
+                border: 0;
+                display: flex;
+                gap: 0.4rem;
+                justify-content: space-between;
+                max-width: none;
+                padding: 0.1rem 0;
+            }
+
+            tbody th {
+                display: block;
+            }
+
+            td::before {
+                content: attr(data-label);
+            }
+        }
+
+        .aasrp-breakdown {
+            grid-template-columns: 1fr;
+
+            dd {
+                font-weight: 600;
+                margin-bottom: 0.4rem;
+                text-align: start;
+            }
+        }
+    }
+}

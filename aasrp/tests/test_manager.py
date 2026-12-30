@@ -380,6 +380,7 @@ class TestSrpRequestManagerGetKillmailData(BaseTestCase):
                 "ship_type_id": 123,
                 "ship_value": 5000000,
                 "victim_id": 456,
+                "items": None,
             },
         )
 
@@ -425,6 +426,7 @@ class TestSrpRequestManagerGetKillmailData(BaseTestCase):
                 "ship_type_id": 123,
                 "ship_value": 5000000,
                 "victim_id": 456,
+                "items": None,
             },
         )
 

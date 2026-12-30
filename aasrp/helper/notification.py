@@ -95,6 +95,19 @@ def notify_srp_team(srp_request: SrpRequest) -> None:
 
     if srp_team_discord_channel:
         site_base_url = settings.SITE_URL
+        # A Discord channel cannot enforce Auth's group membership checks.
+        if srp_request.srp_link.group_restricted:
+            send_message_to_discord_channel(
+                channel_id=srp_team_discord_channel,
+                title="New SRP Request",
+                message=(
+                    "A group-restricted request is ready for review.\n"
+                    + site_base_url
+                    + reverse("aasrp:srp_links")
+                ),
+            )
+            return
+
         srp_code = srp_request.srp_link.srp_code
         srp_link = site_base_url + reverse(
             viewname="aasrp:view_srp_requests", args=[srp_code]

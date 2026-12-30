@@ -24,6 +24,7 @@ ______________________________________________________________________
 
 - [Overview](#overview)
   - [Features](#features)
+  - [Group access and fit review](#group-access-and-fit-review)
   - [Screenshots](#screenshots)
     - [Dashboard](#dashboard)
     - [Dashboard (View All)](#dashboard-view-all)
@@ -84,6 +85,49 @@ ______________________________________________________________________
 - Open a pilot's information window in your EVE client straight from the SRP requests
   view, and copy the payout amount to the clipboard at the same time
   (needs the ESI scope `esi-ui.open_window.v1`, see [In-Game UI Actions](#in-game-ui-actions))
+
+### Group access and fit review<a name="group-access-and-fit-review"></a>
+
+On **Create SRP link** or **Edit SRP link**, expand **Who can claim?**.
+Leaving the list empty keeps the link open to everyone with SRP access.
+Select one or more Auth groups to limit claims to members of any selected
+group. Other pilots cannot see the link or use a direct URL. Reviewers retain
+access for administration and creators can manage their own links. They must
+also meet the group requirement to claim. If all selected groups are deleted,
+the link stays restricted until an editor selects new groups or reopens it.
+Restricted Discord team alerts direct staff to the SRP dashboard.
+
+With **Fittings**, select a **Fittings doctrine** or leave it blank to match
+the fleet doctrine label by a unique, case-insensitive name. With **Market
+Tracker**, choose the **Staging market**. SRP can also use the default active
+structure or the only active structure. An unavailable saved selection must
+be replaced before it can be used again.
+
+1. Open a fleet's requests and click **Review fit** beside the ship. Reviewers
+   need `fittings.access_fittings` and access to the relevant categories.
+   For older requests, **Load killmail equipment** retrieves and saves the
+   equipment if the killmail can be verified.
+2. Check the highlighted differences. SRP picks the accessible fit for the
+   lost hull with the fewest missing and extra units. You can compare another
+   variant. Matching uses item type and rack, so moving a module between high
+   slots is fine. Quantities are capped at the doctrine requirement per rack.
+   Only high, mid, low, rig and subsystem items qualify. Cargo, charges,
+   drones, wrong modules and excess units contribute nothing.
+3. With `markettracker.basic_access`, SRP fills each quantity from the cheapest
+   available sell orders in the selected structure's saved snapshot. It uses
+   the Platinum quote stored with the claim.
+
+   **Suggested ISK = hull + eligible equipment − (Platinum payout − premium)**
+
+   **Copy ISK** copies whole ISK digits, rounded to the nearest ISK with a
+   minimum of zero. Missing stock, prices or insurance require manual review.
+   The recommendation leaves approval, bonuses and the saved payout unchanged.
+
+This fork adds migration `0013_restricted_links_and_fit_review`. Run migrations
+and collect static files when installing the fork. Existing links remain open.
+Both integrations are optional. To exercise Market Tracker in the test project,
+install its dependencies and set `AASRP_TEST_MARKETTRACKER=1`. Set
+`AASRP_TEST_FITTINGS=0` to test without either integration.
 
 ### Screenshots<a name="screenshots"></a>
 

@@ -1,1 +1,5 @@
+{% load i18n %}
 {{ row.srp_name }}
+{% if row.group_restricted %}
+    <span class="badge aasrp-group-badge"><i class="fa-solid fa-lock" aria-hidden="true"></i> {% translate "Group only" %}</span>
+{% endif %}

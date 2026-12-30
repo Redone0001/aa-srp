@@ -12,7 +12,7 @@ from allianceauth.framework.datatables import DataTablesView
 from allianceauth.services.hooks import get_extension_logger
 
 # AA SRP
-from aasrp.models import SrpRequest
+from aasrp.models import SrpLink, SrpRequest
 from aasrp.providers.applogger import AppLogger
 
 logger = AppLogger(my_logger=get_extension_logger(name=__name__))
@@ -78,7 +78,9 @@ class OwnSrpRequestsView(PermissionRequiredMixin, DataTablesView):
         :rtype:
         """
 
-        qs = self.model.objects.filter(creator=request.user).prefetch_related(
+        qs = self.model.objects.filter(
+            creator=request.user, srp_link__in=SrpLink.objects.for_user(request.user)
+        ).prefetch_related(
             "creator",
             "creator__profile__main_character",
             "character",

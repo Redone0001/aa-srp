@@ -73,7 +73,8 @@ class DashboardSrpLinksView(PermissionRequiredMixin, DataTablesView):
         """
 
         srp_links = (
-            self.model.objects.prefetch_related(
+            self.model.objects.for_user(request.user)
+            .prefetch_related(
                 "creator",
                 "creator__profile__main_character",
                 "srp_requests",

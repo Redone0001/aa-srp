@@ -50,6 +50,7 @@ class SrpLinkAdmin(admin.ModelAdmin):
     search_fields = ("srp_code", "fleet_doctrine", "srp_name")
     readonly_fields = (
         "aar_link",
+        "allowed_groups",
         "debrief_link",
         "_creator",
         "fleet_doctrine",

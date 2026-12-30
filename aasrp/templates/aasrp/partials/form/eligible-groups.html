@@ -1,0 +1,38 @@
+{% load i18n %}
+
+{% if form.allowed_groups %}
+    <fieldset class="aasrp-audience mb-3">
+        <legend class="fs-6 fw-bold mb-1">{% translate "Who can claim?" %}</legend>
+        <input type="hidden" name="audience_present" value="1">
+        <p class="mb-2 small" id="aasrp-group-help">
+            {% translate "Leave all groups unchecked for everyone with SRP access. Select groups to limit claims to members of any one of them." %}
+        </p>
+        <details {% if form.allowed_groups.errors or form.instance.group_restricted %}open{% endif %}>
+            <summary>
+                <span data-public-label="{% translate 'All SRP pilots' %}" data-private-label="{% translate 'Selected groups' %}" data-closed-label="{% translate 'No eligible groups' %}" aria-live="polite">
+                    {% translate "Select eligible groups" %}
+                </span>
+            </summary>
+            {{ form.allowed_groups.errors }}
+            {% if form.lost_groups %}
+                <p class="m-2 fw-bold">{% translate "The selected groups no longer exist. Choose new groups or reopen the link." %}</p>
+                <label class="m-2">
+                    <input type="checkbox" name="reopen_to_all" value="1">
+                    {% translate "Reopen to all SRP pilots if no groups are selected" %}
+                </label>
+            {% endif %}
+            <div class="p-2">
+                <label for="aasrp-group-filter" class="visually-hidden">{% translate "Filter groups" %}</label>
+                <input type="search" class="form-control mb-2" id="aasrp-group-filter" autocomplete="off" placeholder="{% translate 'Filter groups' %}" aria-describedby="aasrp-group-help">
+                <div class="aasrp-group-options">
+                    {% for group in form.allowed_groups %}
+                        <label class="d-flex gap-2 align-items-start p-2">
+                            {{ group.tag }} <span>{{ group.choice_label }}</span>
+                        </label>
+                    {% endfor %}
+                    <p class="m-2" data-no-groups hidden>{% translate "No matching groups" %}</p>
+                </div>
+            </div>
+        </details>
+    </fieldset>
+{% endif %}

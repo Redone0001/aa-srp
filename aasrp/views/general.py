@@ -33,8 +33,8 @@ from allianceauth.eveonline.models import EveCharacter
 from allianceauth.services.hooks import get_extension_logger
 
 # AA SRP
-from aasrp.app_settings import fittings_installed
 from aasrp.constants import ESI_SCOPE_UI_OPEN_WINDOW, KILLBOARD_DATA
+from aasrp.fit_review import extract_equipment
 from aasrp.form import (
     SrpLinkForm,
     SrpLinkUpdateForm,
@@ -51,10 +51,6 @@ from aasrp.providers.applogger import AppLogger
 
 # Initialize a logger with a custom tag for the AA SRP application
 logger = AppLogger(my_logger=get_extension_logger(__name__))
-
-if fittings_installed():
-    # Third Party
-    from fittings.models import Doctrine
 
 
 @permission_required("aasrp.basic_access")
@@ -90,7 +86,7 @@ def srp_links(request: WSGIRequest, show_all_links: bool = False) -> HttpRespons
     # Prepare the context for rendering the dashboard
     context = {
         "show_all_links": show_all_links,
-        "total_srp_cost": SrpLink.total_srp_cost(),
+        "total_srp_cost": SrpLink.total_srp_cost(user=request.user),
     }
 
     return render(
@@ -113,7 +109,9 @@ def view_own_requests(request: WSGIRequest) -> HttpResponse:
 
     logger.info(msg=f"Own SRP requests view called by {request.user}")
 
-    qs = SrpRequest.objects.filter(creator=request.user)
+    qs = SrpRequest.objects.filter(
+        creator=request.user, srp_link__in=SrpLink.objects.for_user(request.user)
+    )
 
     characters = (
         qs.values_list("character__character_name", "character__character_id")
@@ -261,28 +259,13 @@ def srp_link_add(request: WSGIRequest) -> HttpResponse:
     # If this is a POST request, process the form data.
     if request.method == "POST":
         # Create a form instance and populate it with data from the request.
-        form = SrpLinkForm(data=request.POST)
+        form = SrpLinkForm(data=request.POST, user=request.user)
 
         # Check whether the form is valid.
         if form.is_valid():
-            srp_name = form.cleaned_data["srp_name"]
-            fleet_time = form.cleaned_data["fleet_time"]
-            fleet_type = form.cleaned_data["fleet_type"]
-            fleet_doctrine = form.cleaned_data["fleet_doctrine"]
-            aar_link = form.cleaned_data["aar_link"]
-            debrief_link = form.cleaned_data["debrief_link"]
-
-            # Create and save the new SRP link.
-            srp_link = SrpLink(
-                srp_name=srp_name,
-                fleet_time=fleet_time,
-                fleet_type=fleet_type,
-                fleet_doctrine=fleet_doctrine,
-                aar_link=aar_link,
-                debrief_link=debrief_link,
-                creator=request.user,
-            )
-            srp_link.save()
+            with transaction.atomic():
+                form.instance.creator = request.user
+                srp_link = form.save()
 
             # Display a success message and redirect to the SRP links page.
             messages.success(
@@ -296,14 +279,15 @@ def srp_link_add(request: WSGIRequest) -> HttpResponse:
 
     # If a GET (or any other method), create a blank form.
     else:
-        form = SrpLinkForm()
+        form = SrpLinkForm(user=request.user)
 
     # Render the form template with the provided context.
     context = {"form": form}
 
-    # If the fittings app is installed, include doctrines in the context for the template.
-    if fittings_installed():
-        context["doctrines"] = Doctrine.objects.all().values("name").order_by("name")
+    if "linked_doctrine" in form.fields:
+        context["doctrines"] = (
+            form.fields["linked_doctrine"].queryset.values("name").order_by("name")
+        )
 
     return render(request=request, template_name="aasrp/link-add.html", context=context)
 
@@ -332,7 +316,7 @@ def srp_link_edit(request: WSGIRequest, srp_code: str) -> HttpResponse:
 
     # Check if the provided SRP code is valid
     try:
-        srp_link = SrpLink.objects.get(srp_code=srp_code)
+        srp_link = SrpLink.objects.for_user(request.user).get(srp_code=srp_code)
     except SrpLink.DoesNotExist:
         logger.error(
             msg=(
@@ -354,6 +338,7 @@ def srp_link_edit(request: WSGIRequest, srp_code: str) -> HttpResponse:
     # If the user does not have the "manage_srp_requests" permission and is not the creator of the SRP link, they are denied access.
     if (
         not request.user.has_perm("aasrp.manage_srp_requests")
+        and not request.user.has_perm("aasrp.manage_srp")
         and srp_link.creator != request.user
     ):
         messages.error(
@@ -365,14 +350,15 @@ def srp_link_edit(request: WSGIRequest, srp_code: str) -> HttpResponse:
 
     # If this is a POST request, we need to process the form data.
     if request.method == "POST":
-        form = SrpLinkUpdateForm(data=request.POST, instance=srp_link)
+        form = SrpLinkUpdateForm(
+            data=request.POST, instance=srp_link, user=request.user
+        )
 
         if form.is_valid():
-            srp_link.aar_link = form.cleaned_data["aar_link"]
-            srp_link.debrief_link = form.cleaned_data["debrief_link"]
-            srp_link.save()
+            with transaction.atomic():
+                form.save()
 
-            messages.success(request, _("AAR/BR and/or debrief link updated"))
+            messages.success(request, _("SRP link updated"))
 
             logger.info(
                 msg=(
@@ -383,7 +369,7 @@ def srp_link_edit(request: WSGIRequest, srp_code: str) -> HttpResponse:
 
             return redirect("aasrp:srp_links")
     else:
-        form = SrpLinkUpdateForm(instance=srp_link)
+        form = SrpLinkUpdateForm(instance=srp_link, user=request.user)
 
     context = {"srp_code": srp_code, "form": form}
 
@@ -398,6 +384,7 @@ def _save_srp_request(  # pylint: disable=too-many-arguments, too-many-positiona
     ship_value: int,
     victim_id: int,
     additional_info: str,
+    items: list | None = None,
 ) -> SrpRequest:
     """
     Save a Ship Replacement Program (SRP) request.
@@ -419,6 +406,7 @@ def _save_srp_request(  # pylint: disable=too-many-arguments, too-many-positiona
     :type victim_id: int
     :param additional_info: Additional information provided for the SRP request.
     :type additional_info: str
+    :param items: The victim's equipment when included in the killmail.
     :return: The created SRP request object.
     :rtype: SrpRequest
     """
@@ -444,6 +432,12 @@ def _save_srp_request(  # pylint: disable=too-many-arguments, too-many-positiona
 
     # All upstream lookups are done, so either everything below is saved or nothing is
     with transaction.atomic():
+        # A link can close or a pilot can lose eligibility during the upstream calls.
+        srp_link = (
+            SrpLink.objects.select_for_update()
+            .for_user(creator, submissions=True)
+            .get(pk=srp_link.pk, srp_status=SrpLink.Status.ACTIVE)
+        )
         srp_request = SrpRequest.objects.create(
             killboard_link=killmail_link,
             killmail_id=int(
@@ -454,6 +448,7 @@ def _save_srp_request(  # pylint: disable=too-many-arguments, too-many-positiona
             character=srp_request__character,
             ship=srp_request__ship,
             loss_amount=ship_value,
+            fitted_items=extract_equipment(items),
             post_time=post_time,
         )
 
@@ -534,7 +529,9 @@ def request_srp(  # pylint: disable=too-many-branches
 
     # Check if the provided SRP code is valid
     try:
-        srp_link = SrpLink.objects.get(srp_code=srp_code)
+        srp_link = SrpLink.objects.for_user(request.user, submissions=True).get(
+            srp_code=srp_code
+        )
     except SrpLink.DoesNotExist:
         logger.error(
             msg=(
@@ -634,7 +631,14 @@ def request_srp(  # pylint: disable=too-many-branches
                         ship_value=killmail_info["ship_value"],
                         victim_id=killmail_info["victim_id"],
                         additional_info=srp_request_additional_info,
+                        items=killmail_info.get("items"),
                     )
+                except SrpLink.DoesNotExist:
+                    messages.error(
+                        request,
+                        _("This SRP link is no longer available for SRP requests."),
+                    )
+                    return redirect("aasrp:srp_links")
                 except IntegrityError:
                     # Lost the race against a concurrent submission of the same killmail
                     if killmail_id is None:

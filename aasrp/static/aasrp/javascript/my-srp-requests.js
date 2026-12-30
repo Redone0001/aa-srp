@@ -1,4 +1,4 @@
-/* global _bootstrapTooltip, _formatCurrency, _removeSearchFromColumnControl, aaSrpSettings, DataTable, fetchGet, moment */
+/* global _bootstrapTooltip, _formatCurrency, _removeSearchFromColumnControl, aaSrpSettings, DataTable, moment */
 
 $(document).ready(() => {
     'use strict';
@@ -167,26 +167,5 @@ $(document).ready(() => {
                 _bootstrapTooltip({selector: '#table_tab-user-srp-requests'});
             });
         }
-    });
-
-    /**
-     * Modals
-     */
-    const modalSrpRequestDetails = $('#srp-request-details');
-
-    // Show details
-    modalSrpRequestDetails.on('show.bs.modal', (event) => {
-        const button = $(event.relatedTarget);
-        const url = button.data('link');
-
-        fetchGet({url: url, responseIsJson: false})
-            .then((data) => {
-                modalSrpRequestDetails.find('.modal-body').html(data);
-            })
-            .catch((error) => {
-                console.log(`Error: ${error.message}`);
-            });
-    }).on('hide.bs.modal', () => {
-        modalSrpRequestDetails.find('.modal-body').text('');
     });
 });

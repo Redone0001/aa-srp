@@ -11,8 +11,9 @@
         <form action="{% url 'aasrp:add_srp_link' %}" method="post">
             {% csrf_token %}
 
-            <fieldset class="aa-srp-add-link-form col-md-6 col-md-offset-3">
-                {% bootstrap_form form %}
+            <fieldset class="aa-srp-add-link-form col-12 col-lg-8 col-xl-7 mx-auto">
+                {% bootstrap_form form exclude="allowed_groups" %}
+                {% include "aasrp/partials/form/eligible-groups.html" %}
 
                 {% if doctrines|length > 0 %}
                     <datalist id="aasrp-doctrine-list">

@@ -94,7 +94,7 @@ def dashboard_action_icons(request: WSGIRequest, srp_link: SrpLink) -> str:
     actions = ""
 
     # Active SRP link
-    if srp_link_is_active:
+    if srp_link_is_active and getattr(srp_link, "can_submit", True):
         # Add SRP request button
         actions += _create_button(
             url=reverse(viewname="aasrp:request_srp", args=[srp_link.srp_code]),
@@ -120,12 +120,12 @@ def dashboard_action_icons(request: WSGIRequest, srp_link: SrpLink) -> str:
         if srp_link_is_active and (
             user_can_manage_srp or request.user == srp_link.creator
         ):
-            # Add AAR link button
+            # Edit audience, doctrine, staging and report links.
             actions += _create_button(
                 url=reverse(viewname="aasrp:edit_srp_link", args=[srp_link.srp_code]),
                 btn_class="btn btn-info",
                 icon_class="fa-regular fa-newspaper",
-                title=_("Update AAR/BR and/or debrief link"),
+                title=_("Edit SRP link"),
             )
 
         if user_can_manage_srp:
