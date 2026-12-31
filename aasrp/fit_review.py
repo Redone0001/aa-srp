@@ -25,6 +25,7 @@ from aasrp.integrations import (
     candidate_fits,
     doctrine_for_link,
     doctrines_for,
+    jita_sell_prices,
     staging_for_link,
 )
 
@@ -119,7 +120,7 @@ def compare(expected, actual):
 
 
 def quote(rows, orders):
-    """Fill the hull and each eligible quantity from cheapest sell orders first."""
+    """Consume each local tier once per claim, retaining any shortfall for Jita."""
     remaining = {}
     for type_id, volume, price in orders:
         remaining.setdefault(type_id, []).append([volume, Decimal(str(price))])
@@ -136,23 +137,81 @@ def quote(rows, orders):
             if not wanted:
                 break
         row["short"] = wanted
+        if wanted < row["eligible"]:
+            row["staging_units"] = row["eligible"] - wanted
+            row["staging_cost"] = cost
         if not wanted:
             row["cost"] = cost
 
 
-def _price_review(review, claim, location, orders):
+def _price_reviews(link, user, ready):
+    """Price a link's eligible losses with at most one lookup per market."""
+    if not ready:
+        return
+    source = link.price_source
+    modes = link.PriceSource
+    location = None
+    if source != modes.JITA:
+        location = staging_for_link(user, link)
+        if not location:
+            for claim, review in ready:
+                review["market_error"] = _(
+                    "Select an active staging structure in Edit SRP link."
+                )
+            return
+
+    parts_by_claim = {}
+    for claim, review in ready:
+        review["price_source"] = source
+        if location:
+            review["location"] = location
+        review["hull"] = {"type_id": claim.ship_id, "eligible": 1}
+        parts_by_claim[claim.pk] = [
+            review["hull"],
+            *(row for row in review["rows"] if row["eligible"]),
+        ]
+    ids = {p["type_id"] for parts in parts_by_claim.values() for p in parts}
+    book = _order_book(location, ids) if location else {}
+    missing = set()
+    for parts in parts_by_claim.values():
+        quote(
+            parts,
+            (
+                tier
+                for tid in {p["type_id"] for p in parts}
+                for tier in book.get(tid, ())
+            ),
+        )
+        missing.update(p["type_id"] for p in parts if p["short"])
+
+    prices, stale = {}, set()
+    if missing and source in (modes.JITA, modes.FALLBACK):
+        prices, stale = jita_sell_prices(missing)
+    for claim, review in ready:
+        parts = parts_by_claim[claim.pk]
+        for part in parts:
+            units = part["short"]
+            if not units:
+                continue
+            tid = part["type_id"]
+            if tid in stale:
+                part["jita_stale"] = review["jita_stale"] = True
+            if tid in prices:
+                cost = units * prices[tid]
+                part.update(
+                    jita_units=units,
+                    jita_price=prices[tid],
+                    jita_cost=cost,
+                    cost=part.get("staging_cost", 0) + cost,
+                    short=0,
+                )
+                review["used_jita"] = True
+        _total_review(review, claim)
+
+
+def _total_review(review, claim):
     rows = review["rows"]
-    hull = {"type_id": claim.ship_id, "eligible": 1}
-    parts = [hull, *rows]
-    quote(
-        parts,
-        (
-            tier
-            for row_id in {p["type_id"] for p in parts}
-            for tier in orders.get(row_id, ())
-        ),
-    )
-    review.update(location=location, hull=hull)
+    hull = review["hull"]
     platinum = next(
         (
             level
@@ -166,7 +225,7 @@ def _price_review(review, claim, location, orders):
         review["deduction"] = Decimal(str(platinum.insurance_payout)) - Decimal(
             str(platinum.insurance_cost)
         )
-    review["shortage"] = any(part.get("short") for part in parts)
+    review["shortage"] = bool(hull["short"] or any(row.get("short") for row in rows))
     if not any(row.get("short") for row in rows):
         fitted = sum((row.get("cost", 0) for row in rows), Decimal(0))
         review["fitted_total"] = fitted
@@ -352,6 +411,9 @@ def approval_snapshot(review):
             "actual",
             "differences",
             "confirmed",
+            "price_source",
+            "used_jita",
+            "jita_stale",
             "shortage",
             "hull",
             "fitted_total",
@@ -384,6 +446,10 @@ def _historical(claim, visible, user):
     if not can_use_market(user):
         for k in (
             "amount",
+            "price_source",
+            "used_jita",
+            "jita_stale",
+            "shortage",
             "location",
             "platinum",
             "deduction",
@@ -392,10 +458,24 @@ def _historical(claim, visible, user):
         ):
             snapshot.pop(k, None)
         snapshot["rows"] = [
-            {k: v for k, v in row.items() if k not in ("cost", "short")}
+            {
+                k: v
+                for k, v in row.items()
+                if k
+                in (
+                    "type_id",
+                    "name",
+                    "rack",
+                    "status",
+                    "eligible",
+                    "expected",
+                    "actual",
+                    "different",
+                )
+            }
             for row in saved["rows"]
         ]
-    if "location" not in snapshot:
+    if "location" not in snapshot and "price_source" not in snapshot:
         snapshot["market_error"] = _("No accessible price breakdown was recorded.")
     return snapshot
 
@@ -413,10 +493,7 @@ def reviews_for(claims, user, selected_fit=None):
         else []
     )
     actual, by_hull, scores, types = prepare_comparisons(pending, fits)
-    location = staging_for_link(user, link) if pending else None
-    ids = {c.ship_id for c in pending if c.fitted_items is not None}
-    ids.update(tid for items in actual.values() for _, tid in items)
-    book = _order_book(location, ids)
+    ready = []
     frozen_hulls = {c.ship_id for c in claims if c.approved_review}
     visible = set()
     if frozen_hulls:
@@ -448,16 +525,11 @@ def reviews_for(claims, user, selected_fit=None):
             if review["manual"]:
                 review["market_error"] = _("Confirm a fit to calculate suggested SRP.")
             elif not can_use_market(user):
-                review["market_error"] = _(
-                    "Staging prices require Market Tracker access."
-                )
-            elif location:
-                _price_review(review, c, location, book)
+                review["market_error"] = _("Prices require Market Tracker access.")
             else:
-                review["market_error"] = _(
-                    "Select an active staging structure in Edit SRP link."
-                )
+                ready.append((c, review))
             result[c.pk] = review
+    _price_reviews(link, user, ready)
     return result
 
 

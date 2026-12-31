@@ -18,6 +18,22 @@ document.addEventListener('DOMContentLoaded', () => {
         toggle();
     }
 
+    const source = document.querySelector('.aa-srp #id_price_source');
+    const staging = document.querySelector('.aa-srp #id_staging');
+    const stagingField = staging?.closest('.mb-3');
+
+    if (source && stagingField) {
+        const toggleStaging = () => {
+            const jitaOnly = source.value === 'jita';
+
+            stagingField.hidden = jitaOnly;
+            staging.disabled = jitaOnly;
+        };
+
+        source.addEventListener('change', toggleStaging);
+        toggleStaging();
+    }
+
     const field = document.querySelector('.aa-srp .aasrp-audience');
 
     if (!field) {

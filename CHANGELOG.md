@@ -46,6 +46,20 @@ Section Order:
 ### Miscellaneous
 -->
 
+## 5.14.2+fork.3 - 2026-12-31
+
+### Added
+
+- Per-link pricing for deployments with **Jita only**, **Staging only** and
+  **Staging with Jita fallback**. Migration `0015` preserves staging pricing
+  for existing links.
+- Jita sell prices through Market Tracker's Janice integration, including
+  items without local tracking. Fallback buys the available quantity locally
+  and prices only the shortfall at Jita.
+- A source breakdown for reviewers that is saved at approval. Missing or
+  stale Jita quotes withhold the suggestion until all required prices are
+  available. Payouts still require reviewer action.
+
 ## 5.14.2+fork.2 - 2026-12-31
 
 ### Added

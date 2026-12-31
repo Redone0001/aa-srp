@@ -69,7 +69,7 @@
             </div>
         {% endif %}
         <div class="aasrp-quote">
-            {% if review.location %}
+            {% if review.location or review.price_source %}
                 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <div>
                         <div class="small fw-bold">{% translate "Suggested SRP" %}</div>
@@ -87,14 +87,31 @@
                 </div>
                 <div class="small" role="status" data-copy-status></div>
                 <p class="small my-2">
-                    {% translate "Sell orders at" %}
-                    <a href="{% url 'markettracker:list_items' %}?loc={{ review.location.pk|unlocalize }}" target="_blank" rel="noopener">{{ review.location.name }}</a>
+                    {% if review.price_source == "jita" %}
+                        <strong>{% translate "Jita sell prices" %}</strong> · {% translate "Janice via Market Tracker" %}
+                    {% else %}
+                        {% translate "Sell orders at" %}
+                        <a href="{% url 'markettracker:list_items' %}?loc={{ review.location.pk|unlocalize }}" target="_blank" rel="noopener">{{ review.location.name }}</a>
+                        {% if review.price_source == "fallback" %}
+                            · {% translate "Jita sell prices for missing quantities" %}
+                        {% endif %}
+                    {% endif %}
                 </p>
                 <dl class="aasrp-breakdown mb-0">
-                    <dt>{{ ship_type }}</dt>
-                    <dd>{% if review.hull.short %}{% translate "No sell order" %}{% else %}{{ review.hull.cost|floatformat:"2g" }} ISK{% endif %}</dd>
+                    <dt>
+                        {{ ship_type }}
+                        {% if review.price_source == "fallback" %}
+                            <small>({% if review.hull.staging_units %}{% translate "Staging" %}{% else %}{% translate "Jita" %}{% endif %})</small>
+                        {% endif %}
+                    </dt>
+                    <dd>
+                        {% if review.hull.jita_stale %}{% translate "Stale Jita price" %}
+                        {% elif review.hull.short and review.price_source and review.price_source != "staging" %}{% translate "Missing Jita price" %}
+                        {% elif review.hull.short %}{% translate "No sell order" %}
+                        {% else %}{{ review.hull.cost|floatformat:"2g" }} ISK{% endif %}
+                    </dd>
                     <dt>{% translate "Eligible modules" %}</dt>
-                    <dd>{% if review.fitted_total != None %}{{ review.fitted_total|floatformat:"2g" }} ISK{% else %}{% translate "Insufficient stock" %}{% endif %}</dd>
+                    <dd>{% if review.fitted_total != None %}{{ review.fitted_total|floatformat:"2g" }} ISK{% else %}{% translate "Incomplete prices" %}{% endif %}</dd>
                     <dt>{% translate "Platinum payout less premium" %}</dt>
                     <dd>{% if review.platinum %}− {{ review.deduction|floatformat:"2g" }} ISK{% else %}{% translate "Unavailable" %}{% endif %}</dd>
                 </dl>
@@ -102,7 +119,17 @@
                     <div class="small text-end">{{ review.platinum.insurance_payout|floatformat:"2g" }} − {{ review.platinum.insurance_cost|floatformat:"2g" }} ISK</div>
                 {% endif %}
                 {% if review.shortage %}
-                    <p class="mt-2 mb-0 fw-bold">{% translate "There are too few sell orders to price this replacement." %}</p>
+                    <p class="mt-2 mb-0 fw-bold">
+                        {% if review.price_source == "jita" or review.price_source == "fallback" %}
+                            {% if review.frozen %}
+                                {% translate "Some Jita prices were unavailable at approval." %}
+                            {% else %}
+                                {% translate "Some Jita prices are missing or stale. Reopen this review in a minute to retry." %}
+                            {% endif %}
+                        {% else %}
+                            {% translate "There are too few sell orders to price this replacement." %}
+                        {% endif %}
+                    </p>
                 {% endif %}
                 {% if not review.platinum %}
                     <p class="mt-2 mb-0 fw-bold">{% translate "The killmail has no recorded Platinum insurance quote." %}</p>
@@ -121,7 +148,7 @@
                     <th scope="col">{% translate "Required" %}</th>
                     <th scope="col">{% translate "Fitted" %}</th>
                     <th scope="col">{% translate "Eligible" %}</th>
-                    {% if review.location %}<th scope="col">{% translate "Cost (ISK)" %}</th>{% endif %}
+                    {% if review.location or review.price_source %}<th scope="col">{% translate "Cost (ISK)" %}</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -134,16 +161,26 @@
                         <td data-label="{% translate 'Required' %}">{{ row.expected }}</td>
                         <td data-label="{% translate 'Fitted' %}">{{ row.actual }}</td>
                         <td data-label="{% translate 'Eligible' %}">{{ row.eligible }}</td>
-                        {% if review.location %}
+                        {% if review.location or review.price_source %}
                             <td data-label="{% translate 'Cost (ISK)' %}">
-                                {% if not row.eligible %}{% translate "Excluded" %}
-                                {% elif row.short %}{% blocktranslate with count=row.short %}Short by {{ count }}{% endblocktranslate %}
-                                {% else %}{{ row.cost|floatformat:"2g" }}{% endif %}
+                                <div>
+                                    {% if not row.eligible %}{% translate "Excluded" %}
+                                    {% elif row.jita_stale %}{% translate "Stale Jita price" %}
+                                    {% elif row.short and review.price_source and review.price_source != "staging" %}{% translate "Missing Jita price" %}
+                                    {% elif row.short %}{% blocktranslate with count=row.short %}Short by {{ count }}{% endblocktranslate %}
+                                    {% else %}{{ row.cost|floatformat:"2g" }}{% endif %}
+                                    {% if review.price_source == "fallback" and row.staging_units %}
+                                        <small class="d-block">{% blocktranslate with units=row.staging_units %}{{ units }} from staging{% endblocktranslate %} · {{ row.staging_cost|floatformat:"2g" }}</small>
+                                    {% endif %}
+                                    {% if row.jita_units %}
+                                        <small class="d-block">{% translate "Jita" %} · {{ row.jita_units }} × {{ row.jita_price|floatformat:"2g" }}</small>
+                                    {% endif %}
+                                </div>
                             </td>
                         {% endif %}
                     </tr>
                 {% empty %}
-                    <tr><td colspan="{% if review.location %}5{% else %}4{% endif %}">{% translate "No fitted modules in either list." %}</td></tr>
+                    <tr><td colspan="{% if review.location or review.price_source %}5{% else %}4{% endif %}">{% translate "No fitted modules in either list." %}</td></tr>
                 {% endfor %}
             </tbody>
         </table>

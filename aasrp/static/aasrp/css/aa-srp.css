@@ -209,6 +209,8 @@
     }
 
     #id_matching_mode:focus-visible,
+    #id_price_source:focus-visible,
+    #id_staging:focus-visible,
     #id_selected_doctrines input:focus-visible {
         outline: 2px solid var(--bs-body-color);
         outline-offset: 2px;

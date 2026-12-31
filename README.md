@@ -110,8 +110,26 @@ Reviewers need `fittings.access_fittings` and access to the relevant categories.
   by a unique, case-insensitive name. Existing links keep this behaviour on
   upgrade. Edit a monthly link to enable automatic matching.
 
-With **Market Tracker**, choose the **Staging market**. SRP can also use the
-default active structure or the only active structure.
+#### Choosing prices for a deployment
+
+On **Create SRP link** or **Edit SRP link**, choose **Price source**. This option
+requires Fittings and Market Tracker access.
+
+- **Jita only** prices the hull and eligible modules at Jita sell prices.
+  No staging market or local item tracking is needed.
+- **Staging only** uses the cheapest available sell orders at the selected
+  structure. This is the default for new and existing links.
+- **Staging with Jita fallback** fills local orders first, then uses Jita for
+  untracked or missing quantities. If the fit needs four launchers and the
+  structure has one, the other three use Jita. The same rule covers the hull.
+
+Both staging modes need an active structure. Select **Staging market** or use
+the default or only active structure. For Jita, configure `JANICE_API_KEY` in
+Auth and use a Market Tracker version that provides `markettracker.janice`.
+SRP uses its batch lookup and price cache. Only required type IDs are sent to
+Janice. A missing or stale required quote leaves the estimate unavailable.
+
+#### Reviewing requests
 
 1. Open the link's requests. New requests are checked in the background.
    **Check all pending requests** queues remaining checks and retrieves missing
@@ -128,20 +146,19 @@ default active structure or the only active structure.
    or when choosing an alternate, use **Confirm this fit** before pricing.
    A fit shared by multiple doctrines counts once. A changed or inaccessible
    selection needs review. Hulls without an accessible fit need manual pricing.
-3. With `markettracker.basic_access`, SRP fills each quantity from the cheapest
-   available sell orders in the selected structure's saved snapshot. It uses
-   the Platinum quote stored with the claim.
+3. With `markettracker.basic_access`, review the price sources and quantities.
+   SRP uses the Platinum quote stored with the claim.
 
    **Suggested ISK = hull + eligible equipment − (Platinum payout − premium)**
 
    **Copy ISK** copies whole ISK digits, rounded to the nearest ISK with a
-   minimum of zero. Missing stock, prices or insurance require manual review.
+   minimum of zero. Unpriced quantities or missing insurance require manual review.
    The recommendation leaves approval, bonuses and the saved payout unchanged.
 
    When a reviewer approves a request, SRP saves the available fit comparison
    and price breakdown. Existing approvals keep their original payouts.
 
-Run migrations through `0014_automatic_fit_matching`, collect static files and
+Run migrations through `0015_srplink_price_source`, collect static files and
 reload the web and Celery workers. Both integrations are optional. For shared
 progress and comparison caching, use the same Django cache for web and workers.
 To exercise Market Tracker in the test project,

@@ -291,6 +291,229 @@ class ReviewTests(BaseTestCase):
     def setUp(self):
         self.client.force_login(self.manager)
 
+    def set_source(self, source):
+        self.link.price_source = source
+        self.link.save(update_fields=["price_source"])
+
+    @staticmethod
+    def jita_prices():
+        return {
+            tid: {"price": price, "stale": False}
+            for tid, price in [
+                (901, 164000000),
+                (902, 600000),
+                (903, 1200000),
+                (905, 3500000),
+            ]
+        }
+
+    def test_price_source_create_edit_and_partial_update(self):
+        # AA SRP
+        from aasrp.form import SrpLinkForm
+
+        self.assertEqual(self.link.price_source, SrpLink.PriceSource.STAGING)
+        form = SrpLinkForm(
+            user=self.manager,
+            data={
+                "srp_name": "Deployment",
+                "fleet_time": timezone.now(),
+                "fleet_doctrine": "All subcaps",
+                "price_source": "jita",
+                "staging": self.location.pk,
+            },
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        new = form.save()
+        self.assertEqual(new.price_source, "jita")
+        self.assertIsNone(new.staging_location_id)
+        edit = reverse("aasrp:edit_srp_link", args=[self.link.srp_code])
+        self.assertContains(self.client.get(edit), "Staging with Jita fallback")
+        self.assertEqual(
+            self.client.post(
+                edit, {"price_source": "fallback", "staging": self.location.pk}
+            ).status_code,
+            302,
+        )
+        self.link.refresh_from_db()
+        self.assertEqual(self.link.price_source, "fallback")
+        self.client.post(edit, {"price_source": "jita"})
+        self.client.post(edit, {"aar_link": "https://example.org/report"})
+        self.client.post(edit, {"price_source": "invalid"})
+        self.link.refresh_from_db()
+        self.assertEqual(self.link.price_source, "jita")
+        self.assertEqual(self.link.staging_location_id, self.location.pk)
+
+    @patch("markettracker.janice.get_jita_prices")
+    def test_jita_only_without_any_tracked_items_or_staging(self, fetch):
+        self.set_source("jita")
+        self.location.delete()
+        fetch.return_value = self.jita_prices()
+        with (
+            patch("aasrp.fit_review.staging_for_link") as staging,
+            patch("aasrp.fit_review._order_book") as order_book,
+        ):
+            review = build_review(self.claim, self.manager)
+            staging.assert_not_called()
+            order_book.assert_not_called()
+        fetch.assert_called_once_with([901, 902, 903, 905])
+        self.assertEqual(review["amount"], 143100000)
+        self.assertEqual(review["fitted_total"], 7100000)
+        self.assertEqual(review["hull"]["jita_units"], 1)
+        self.assertNotIn("location", review)
+        response = self.client.get(self.details)
+        self.assertContains(response, 'data-amount="143100000"')
+        self.assertContains(response, "Jita sell prices")
+        self.assertNotContains(response, "Sell orders at")
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.payout_amount, 111)
+
+    @patch("markettracker.janice.get_jita_prices")
+    def test_fallback_only_fills_untracked_and_missing_units_once_per_page(self, fetch):
+        # Third Party
+        from markettracker.models import MarketOrderSnapshot, TrackedItem
+
+        # AA SRP
+        from aasrp.fit_review import reviews_for
+
+        self.set_source("fallback")
+        self.assertEqual(build_review(self.claim, self.manager)["amount"], 160600000)
+        fetch.assert_not_called()
+        MarketOrderSnapshot.objects.filter(order_id=111).delete()
+        TrackedItem.objects.filter(item_id=903).delete()
+        other = SrpRequest.objects.create(
+            ship=self.claim.ship,
+            creator=self.pilot,
+            character=self.claim.character,
+            srp_link=self.link,
+            fitted_items=self.claim.fitted_items,
+        )
+        fetch.return_value = self.jita_prices()
+        reviews = reviews_for([self.claim, other], self.manager)
+        fetch.assert_called_once_with([902, 903])
+        for r in reviews.values():
+            row = next(row for row in r["rows"] if row["type_id"] == 902)
+            self.assertEqual((row["staging_units"], row["jita_units"]), (1, 3))
+            self.assertEqual(
+                (row["staging_cost"], row["jita_cost"], row["cost"]),
+                (500000, 1800000, 2300000),
+            )
+            self.assertEqual(r["fitted_total"], 7500000)
+            self.assertEqual(r["hull"]["cost"], 180000000)
+        self.assertEqual(reviews[self.claim.pk]["amount"], 159500000)
+        self.assertNotIn("amount", reviews[other.pk])
+        self.assertContains(self.client.get(self.details), 'data-amount="159500000"')
+
+    @patch("markettracker.janice.get_jita_prices")
+    def test_missing_hull_falls_back_only_when_enabled(self, fetch):
+        # Third Party
+        from markettracker.models import MarketOrderSnapshot
+
+        MarketOrderSnapshot.objects.filter(order_id=901).delete()
+        self.assertNotIn("amount", build_review(self.claim, self.manager))
+        fetch.assert_not_called()
+        self.set_source("fallback")
+        fetch.return_value = self.jita_prices()
+        r = build_review(self.claim, self.manager)
+        fetch.assert_called_once_with([901])
+        self.assertEqual(r["amount"], 144600000)
+        self.assertEqual(r["hull"]["jita_cost"], 164000000)
+        self.location.is_active = False
+        self.location.save()
+        self.assertNotIn("amount", build_review(self.claim, self.manager))
+        self.assertEqual(fetch.call_count, 1)
+
+    @patch("markettracker.janice.get_jita_prices")
+    def test_stale_missing_and_invalid_jita_quotes_never_produce_a_partial_total(
+        self, fetch
+    ):
+        # Third Party
+        from requests import Timeout
+
+        self.set_source("fallback")
+        self.launcher.delete()
+        for price in (None, float("nan"), float("inf"), -3, 0, "unknown"):
+            fetch.return_value = {902: {"price": price, "stale": False}}
+            result = build_review(self.claim, self.manager)
+            self.assertTrue(result["shortage"])
+            self.assertNotIn("amount", result)
+        fetch.return_value = {902: {"price": 600000, "stale": True}}
+        response = self.client.get(self.details)
+        self.assertNotContains(response, "data-amount=")
+        self.assertContains(response, "Stale Jita price")
+        fetch.side_effect = Timeout()
+        self.assertContains(self.client.get(self.details), "Missing Jita price")
+
+    @patch("markettracker.janice.get_jita_prices")
+    def test_unconfirmed_or_unauthorized_requests_never_fetch_jita(self, fetch):
+        self.set_source("jita")
+        self.assertNotIn(
+            "amount", build_review(self.claim, self.manager, self.other.pk)
+        )
+        self.client.force_login(self.pilot)
+        self.assertNotContains(self.client.get(self.details), "Jita sell prices")
+        reviewer = create_fake_user(
+            91019,
+            "No market",
+            permissions=[
+                "aasrp.basic_access",
+                "aasrp.manage_srp",
+                "fittings.access_fittings",
+            ],
+        )
+        self.client.force_login(reviewer)
+        edit = reverse("aasrp:edit_srp_link", args=[self.link.srp_code])
+        self.assertNotContains(self.client.get(edit), "id_price_source")
+        self.client.post(edit, {"price_source": "fallback"})
+        self.link.refresh_from_db()
+        self.assertEqual(self.link.price_source, "jita")
+        self.assertNotContains(self.client.get(self.details), "data-amount=")
+        fetch.assert_not_called()
+
+    @patch("markettracker.janice.get_jita_prices")
+    @patch("aasrp.views.ajax.notify_requester")
+    def test_frozen_jita_prices_and_sources_respect_permissions(self, notify, fetch):
+        self.set_source("jita")
+        fetch.return_value = self.jita_prices()
+        url = reverse(
+            "aasrp:ajax_srp_request_approve",
+            args=[self.link.srp_code, self.claim.request_code],
+        )
+        self.assertTrue(
+            self.client.post(
+                url, {"comment": "Reviewed"}, content_type="application/json"
+            ).json()["success"]
+        )
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.approved_review["price_source"], "jita")
+        self.assertEqual(self.claim.payout_amount, 111)
+        self.set_source("staging")
+        fetch.reset_mock()
+        fetch.return_value = {}
+        response = self.client.get(self.details)
+        self.assertContains(response, 'data-amount="143100000"')
+        self.assertContains(response, "Jita sell prices")
+        self.assertNotContains(response, "Fleet staging")
+        other = create_fake_user(
+            91023,
+            "Restricted officer",
+            permissions=[
+                "aasrp.basic_access",
+                "aasrp.manage_srp_requests",
+                "fittings.access_fittings",
+            ],
+        )
+        review = build_review(self.claim, other)
+        self.assertNotIn("price_source", review)
+        self.assertNotIn("amount", review)
+        self.assertNotIn("hull", review)
+        self.assertTrue(
+            all(
+                not any(k.startswith(("jita", "staging", "cost")) for k in row)
+                for row in review["rows"]
+            )
+        )
+        fetch.assert_not_called()
+
     def test_suggested_payout_uses_correct_fit_prices_and_net_insurance(self):
         review = build_review(self.claim, self.manager)
         self.assertEqual(review["fit"], self.fit)

@@ -8,8 +8,17 @@
         {% elif review.confirmed %}<small>{% translate "Reviewer selection" %}</small>{% endif %}
         {% if review.amount != None %}
             <strong>{% translate "Suggested" %} {{ review.amount|intcomma }} ISK</strong>
+            {% if review.price_source == "jita" %}
+                <small>{% translate "Jita sell prices" %}</small>
+            {% elif review.used_jita %}
+                <small>{% translate "Jita fallback used" %}</small>
+            {% endif %}
         {% elif review.manual %}
             <strong>{% translate "Confirm fit" %}</strong>
+        {% elif review.jita_stale %}
+            <small>{% translate "Stale Jita price" %}</small>
+        {% elif review.shortage and review.price_source != "staging" and review.price_source %}
+            <small>{% translate "Missing Jita price" %}</small>
         {% else %}
             <small>{% translate "Manual pricing" %}</small>
         {% endif %}

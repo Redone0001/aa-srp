@@ -79,6 +79,9 @@
         {% if fit_review %}
             <div class="aasrp-fit-tools d-flex flex-wrap gap-2 align-items-center mb-3">
                 <strong>{{ srp_link.get_matching_mode_display }}</strong>
+                {% if perms.markettracker.basic_access %}
+                    <span>· {{ srp_link.get_price_source_display }}</span>
+                {% endif %}
                 <button class="btn btn-sm aasrp-review-fit" type="button" id="aasrp-check-pending"
                         data-url="{% url 'aasrp:ajax_check_pending' srp_link.srp_code %}"
                         data-error="{% translate 'Unable to check requests. Please retry.' %}">{% translate "Check all pending requests" %}</button>

@@ -112,6 +112,11 @@ class SrpLink(models.Model):
         SELECTED = "selected", _("Selected doctrines")
         SPECIFIC = "specific", _("Specific doctrine")
 
+    class PriceSource(models.TextChoices):
+        STAGING = "staging", _("Staging only")
+        JITA = "jita", _("Jita only")
+        FALLBACK = "fallback", _("Staging with Jita fallback")
+
     srp_name = models.CharField(max_length=254, default="", verbose_name=_("SRP name"))
     srp_status = models.CharField(
         max_length=9,
@@ -140,6 +145,13 @@ class SrpLink(models.Model):
         db_default=MatchMode.AUTO,
     )
     doctrine_ids = models.JSONField(null=True, editable=False)
+    price_source = models.CharField(
+        max_length=10,
+        choices=PriceSource.choices,
+        default=PriceSource.STAGING,
+        db_default=PriceSource.STAGING,
+        verbose_name=_("Price source"),
+    )
     staging_location_id = models.PositiveBigIntegerField(null=True, editable=False)
 
     objects = SrpLinkQuerySet.as_manager()

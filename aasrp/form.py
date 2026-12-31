@@ -159,6 +159,15 @@ class LinkOptionsMixin:
                 self.unavailable_selections.add("selected_doctrines")
         locations = staging_locations(user) if doctrines is not None else None
         if locations is not None:
+            self.fields["price_source"] = forms.ChoiceField(
+                label=_("Price source"),
+                choices=SrpLink.PriceSource.choices,
+                initial=self.instance.price_source,
+                required=False,
+                help_text=_(
+                    "For deployments, choose Jita only. With fallback, Jita sell prices cover untracked items and quantities missing at staging."
+                ),
+            )
             self.fields["staging"] = forms.ModelChoiceField(
                 queryset=locations,
                 label=_("Staging market"),
@@ -189,6 +198,7 @@ class LinkOptionsMixin:
                 "matching_mode",
                 "selected_doctrines",
                 "linked_doctrine",
+                "price_source",
                 "staging",
                 "aar_link",
                 "debrief_link",
@@ -255,10 +265,18 @@ class LinkOptionsMixin:
                 self.instance.doctrine_ids = [
                     doc.pk for doc in self.cleaned_data["selected_doctrines"]
                 ]
+        if source := self.cleaned_data.get("price_source"):
+            self.instance.price_source = source
         for field, attr in (
             ("linked_doctrine", "fittings_doctrine_id"),
             ("staging", "staging_location_id"),
         ):
+            if (
+                field == "staging"
+                and self.instance.price_source == SrpLink.PriceSource.JITA
+            ):
+                # Leave the previous staging choice available when switching back.
+                continue
             if (
                 field == "linked_doctrine"
                 and self.instance.matching_mode != SrpLink.MatchMode.SPECIFIC

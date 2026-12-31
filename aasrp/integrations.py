@@ -1,5 +1,11 @@
 """Access to optional AA applications. No cross-app foreign keys or startup imports."""
 
+# Standard Library
+from decimal import Decimal, InvalidOperation
+
+# Third Party
+from requests import RequestException
+
 # Django
 from django.apps import apps
 from django.db.models import Prefetch, Q
@@ -69,6 +75,39 @@ def can_use_market(user):
     return apps.is_installed("markettracker") and user.has_perm(
         "markettracker.basic_access"
     )
+
+
+def jita_sell_prices(type_ids):
+    """Use Market Tracker's shared Janice batch and cache, including untracked types."""
+    if not type_ids:
+        return {}, set()
+    try:
+        # Older Market Tracker releases do not provide the Janice integration.
+        # Third Party
+        from markettracker.janice import get_jita_prices
+    except ImportError:
+        return {}, set()
+    try:
+        quotes = get_jita_prices(sorted(type_ids))
+    except (RequestException, ValueError):
+        return {}, set()
+
+    prices = {}
+    stale = set()
+    for type_id in type_ids:
+        entry = quotes.get(type_id) if isinstance(quotes, dict) else None
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("stale"):
+            stale.add(type_id)
+            continue
+        try:
+            price = Decimal(str(entry.get("price")))
+        except InvalidOperation:
+            continue
+        if price.is_finite() and price > 0:
+            prices[type_id] = price
+    return prices, stale
 
 
 def staging_locations(user):

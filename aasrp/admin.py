@@ -52,6 +52,7 @@ class SrpLinkAdmin(admin.ModelAdmin):
         "aar_link",
         "allowed_groups",
         "matching_mode",
+        "price_source",
         "debrief_link",
         "_creator",
         "fleet_doctrine",
