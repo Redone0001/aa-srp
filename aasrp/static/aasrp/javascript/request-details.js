@@ -10,7 +10,7 @@ $(document).ready(() => {
     // Keep an earlier response from replacing the next pilot's details or quote.
     let detailsRequest;
     let detailsUrl;
-    const loadDetails = async (fit = '', loadEquipment = false) => {
+    const loadDetails = async (fit = '', action = '', signature = '') => {
         detailsRequest?.abort();
         detailsRequest = new AbortController();
         const body = modalSrpRequestDetails.find('.modal-body');
@@ -24,7 +24,8 @@ $(document).ready(() => {
 
         try {
             const response = await fetch(url, {
-                method: loadEquipment ? 'POST' : 'GET',
+                method: action ? 'POST' : 'GET',
+                body: action ? new URLSearchParams({action, signature}) : undefined,
                 headers: {'X-CSRFToken': aaSrpSettings.csrfToken},
                 signal: detailsRequest.signal,
                 mode: 'same-origin',
@@ -36,6 +37,10 @@ $(document).ready(() => {
             }
 
             body.html(await response.text()).removeAttr('aria-busy');
+
+            if (action) {
+                modalSrpRequestDetails.trigger('aasrp:updated');
+            }
 
             if (fit) {
                 body.find('#aasrp-compare-fit').trigger('focus');
@@ -53,7 +58,13 @@ $(document).ready(() => {
             loadDetails();
         })
         .on('change', '#aasrp-compare-fit', (event) => loadDetails(event.target.value))
-        .on('click', '[data-load-equipment]', () => loadDetails('', true))
+        .on('click', '[data-load-equipment]', () => loadDetails('', 'load'))
+        .on('click', '[data-confirm-fit]', (event) => {
+            const {confirmFit, signature} = event.currentTarget.dataset;
+
+            loadDetails(confirmFit, 'confirm', signature);
+        })
+        .on('click', '[data-reset-fit]', () => loadDetails('', 'reset'))
         .on('click', '.aasrp-copy', async (event) => {
             const button = event.currentTarget;
             const copied = await _copyToClipboard(button.dataset.amount);

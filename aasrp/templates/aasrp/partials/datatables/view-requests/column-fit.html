@@ -1,0 +1,27 @@
+{% load humanize i18n %}
+<div class="aasrp-fit-cell">
+    {% if review.fit %}
+        {% include "aasrp/partials/view-requests/compliance.html" %}
+        <span>{{ review.fit.name }}</span>
+        <small>{{ review.doctrine.name }}{% if review.doctrines|length > 1 %} +{{ review.doctrines|length|add:"-1" }}{% endif %}</small>
+        {% if review.frozen %}<small>{% translate "At approval" %}</small>
+        {% elif review.confirmed %}<small>{% translate "Reviewer selection" %}</small>{% endif %}
+        {% if review.amount != None %}
+            <strong>{% translate "Suggested" %} {{ review.amount|intcomma }} ISK</strong>
+        {% elif review.manual %}
+            <strong>{% translate "Confirm fit" %}</strong>
+        {% else %}
+            <small>{% translate "Manual pricing" %}</small>
+        {% endif %}
+    {% elif review.load_items %}
+        <small>{% translate "Equipment needed" %}</small>
+    {% elif review.unknown %}
+        <small>{% translate "Unknown fit" %}</small>
+    {% else %}
+        <small>{{ review.error }}</small>
+    {% endif %}
+    <button class="btn btn-sm aasrp-review-fit" type="button" data-bs-toggle="modal" data-bs-target="#srp-request-details"
+            data-link="{% url 'aasrp:ajax_srp_request_additional_information' row.srp_link.srp_code row.request_code %}">
+        {% translate "Review fit" %}
+    </button>
+</div>

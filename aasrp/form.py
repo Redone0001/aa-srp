@@ -123,6 +123,22 @@ class LinkOptionsMixin:
 
         doctrines = doctrines_for(user)
         if doctrines is not None:
+            self.fields["matching_mode"] = forms.ChoiceField(
+                label=_("Fit matching"),
+                choices=SrpLink.MatchMode.choices,
+                initial=self.instance.matching_mode,
+                required=False,
+                help_text=_(
+                    "Automatic matching compares each loss with all accessible doctrine fits for that hull."
+                ),
+            )
+            self.fields["selected_doctrines"] = forms.ModelMultipleChoiceField(
+                label=_("Doctrines to compare"),
+                queryset=doctrines,
+                required=False,
+                initial=self.instance.doctrine_ids or [],
+                widget=forms.CheckboxSelectMultiple(),
+            )
             self.fields["linked_doctrine"] = forms.ModelChoiceField(
                 queryset=doctrines,
                 label=_("Fittings doctrine"),
@@ -133,6 +149,14 @@ class LinkOptionsMixin:
                 ),
                 initial=self.instance.fittings_doctrine_id,
             )
+            ids = self.instance.doctrine_ids or []
+            if ids and doctrines.filter(pk__in=ids).count() != len(ids):
+                # Never silently remove restricted doctrines from another editor's list.
+                self.fields["selected_doctrines"].initial = []
+                self.fields["selected_doctrines"].help_text = _(
+                    "Some saved doctrines are unavailable. Leave all unchecked to keep the current selection, or choose a replacement list."
+                )
+                self.unavailable_selections.add("selected_doctrines")
         locations = staging_locations(user) if doctrines is not None else None
         if locations is not None:
             self.fields["staging"] = forms.ModelChoiceField(
@@ -162,6 +186,8 @@ class LinkOptionsMixin:
                 "fleet_time",
                 "fleet_type",
                 "fleet_doctrine",
+                "matching_mode",
+                "selected_doctrines",
                 "linked_doctrine",
                 "staging",
                 "aar_link",
@@ -201,15 +227,43 @@ class LinkOptionsMixin:
         groups.queryset = choices.order_by("name")
         groups.widget = forms.CheckboxSelectMultiple(choices=groups.choices)
 
+    def clean(self):
+        data = super().clean()
+        if (
+            data.get("matching_mode") == SrpLink.MatchMode.SELECTED
+            and not data.get("selected_doctrines")
+            and "selected_doctrines" not in self.unavailable_selections
+        ):
+            self.add_error("selected_doctrines", _("Select at least one doctrine."))
+        return data
+
     def save(self, commit=True):
         if "allowed_groups" in self.cleaned_data:
             self.instance.group_restricted = bool(
                 self.cleaned_data["allowed_groups"]
             ) or (self.lost_groups and not self.data.get("reopen_to_all"))
+        mode = self.cleaned_data.get("matching_mode")
+        if not mode and self.cleaned_data.get("linked_doctrine"):
+            mode = SrpLink.MatchMode.SPECIFIC
+        if mode:
+            self.instance.matching_mode = mode
+            if mode != SrpLink.MatchMode.SPECIFIC:
+                self.instance.fittings_doctrine_id = None
+            if mode != SrpLink.MatchMode.SELECTED:
+                self.instance.doctrine_ids = None
+            elif self.cleaned_data.get("selected_doctrines"):
+                self.instance.doctrine_ids = [
+                    doc.pk for doc in self.cleaned_data["selected_doctrines"]
+                ]
         for field, attr in (
             ("linked_doctrine", "fittings_doctrine_id"),
             ("staging", "staging_location_id"),
         ):
+            if (
+                field == "linked_doctrine"
+                and self.instance.matching_mode != SrpLink.MatchMode.SPECIFIC
+            ):
+                continue
             if field in self.cleaned_data and field in self.data:
                 if (
                     field in self.unavailable_selections

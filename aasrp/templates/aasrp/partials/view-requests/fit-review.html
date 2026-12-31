@@ -12,9 +12,19 @@
         {% endif %}
     </div>
 
+    {% if review.fit %}
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            {% include "aasrp/partials/view-requests/compliance.html" %}
+            <small>{% blocktranslate with count=review.matched required=review.expected fitted=review.actual %}{{ count }} matched · {{ required }} required · {{ fitted }} fitted{% endblocktranslate %}</small>
+        </div>
+    {% endif %}
     {% if review.doctrine %}
         <p class="mb-2">
-            <a href="{% url 'fittings:view_doctrine' review.doctrine.pk %}" target="_blank" rel="noopener">{{ review.doctrine.name }}</a>
+            {% for doctrine in review.doctrines %}
+                <a href="{% url 'fittings:view_doctrine' doctrine.pk %}" target="_blank" rel="noopener">{{ doctrine.name }}</a>{% if not forloop.last %}, {% endif %}
+            {% empty %}
+                <a href="{% url 'fittings:view_doctrine' review.doctrine.pk %}" target="_blank" rel="noopener">{{ review.doctrine.name }}</a>
+            {% endfor %}
             {% if review.fit %}
                 <span aria-hidden="true"> / </span>
                 <a href="{% url 'fittings:view_fit' review.fit.pk %}" target="_blank" rel="noopener">{{ review.fit.name }}</a>
@@ -27,13 +37,36 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" data-load-equipment>{% translate "Load killmail equipment" %}</button>
         {% endif %}
     {% else %}
-        {% if review.fits|length > 1 %}
+        {% if review.frozen %}
+            <p class="fw-semibold">{% translate "Fit and prices recorded at approval" %}</p>
+        {% elif review.options|length > 1 %}
             <label for="aasrp-compare-fit" class="small">{% translate "Compare another fit for this hull" %}</label>
-            <select id="aasrp-compare-fit" class="form-select mb-3">
-                {% for fit in review.fits %}
-                    <option value="{{ fit.pk|unlocalize }}"{% if fit.pk == review.fit.pk %} selected{% endif %}>{{ fit.name }}{% if forloop.first %} · {% translate "Closest match" %}{% endif %}</option>
+            <select id="aasrp-compare-fit" class="form-select mb-2">
+                {% for option in review.options %}
+                    <option value="{{ option.fit.pk|unlocalize }}"{% if option.fit.pk == review.fit.pk %} selected{% endif %}>{{ option.percent }}% · {{ option.fit.name }} · {{ option.doctrines.0.name }}{% if option.closest %} · {% translate "Closest match" %}{% endif %}</option>
                 {% endfor %}
             </select>
+        {% endif %}
+        {% if review.can_choose %}
+            {% if review.stale %}
+                <p class="mb-2">{% translate "The saved fit changed or is unavailable. Select a fit again." %}</p>
+            {% elif review.confirmed %}
+                <p class="mb-2">{% translate "Reviewer selection saved for this request." %}</p>
+            {% elif review.tied %}
+                <p class="mb-2">{% translate "Different fits have the same best score. Confirm the intended fit." %}</p>
+            {% elif review.percent < 75 %}
+                <p class="mb-2">{% translate "Below 75% compliance. Confirm the intended fit before using a recommendation." %}</p>
+            {% elif review.preview %}
+                <p class="mb-2">{% translate "Preview only. Confirm to use this fit for this request." %}</p>
+            {% endif %}
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                {% if not review.confirmed %}
+                    <button class="btn btn-sm aasrp-review-fit" type="button" data-confirm-fit="{{ review.fit.pk|unlocalize }}" data-signature="{{ review.choice.signature }}">{% translate "Confirm this fit" %}</button>
+                {% endif %}
+                {% if review.has_choice %}
+                    <button class="btn btn-sm aasrp-review-fit" type="button" data-reset-fit>{% translate "Clear reviewer selection" %}</button>
+                {% endif %}
+            </div>
         {% endif %}
         <div class="aasrp-quote">
             {% if review.location %}
@@ -75,6 +108,7 @@
                     <p class="mt-2 mb-0 fw-bold">{% translate "The killmail has no recorded Platinum insurance quote." %}</p>
                 {% endif %}
             {% else %}
+                {% if review.manual %}<strong class="d-block">{% translate "Manual review required" %}</strong>{% endif %}
                 {{ review.market_error }}
             {% endif %}
         </div>

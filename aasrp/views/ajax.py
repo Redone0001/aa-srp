@@ -17,6 +17,7 @@ from django.db.models.functions import Coalesce
 from django.http import HttpResponse, HttpResponseNotFound, JsonResponse
 from django.shortcuts import render
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_http_methods
 
 # Alliance Auth
 from allianceauth.authentication.decorators import permissions_required
@@ -27,7 +28,7 @@ from allianceauth.framework.api.user import (
 from allianceauth.services.hooks import get_extension_logger
 
 # AA SRP
-from aasrp.fit_review import build_review, load_equipment
+from aasrp.fit_review import build_review, load_equipment, record_approvals
 from aasrp.form import (
     SrpRequestAcceptForm,
     SrpRequestAcceptRejectedForm,
@@ -42,13 +43,46 @@ from aasrp.helper.user import (
     get_ui_token_for_user,
     get_user_settings,
 )
+from aasrp.integrations import can_use_fittings
 from aasrp.managers import can_review
 from aasrp.models import RequestComment, Setting, SrpLink, SrpRequest
 from aasrp.providers.applogger import AppLogger
 from aasrp.providers.esi import esi
+from aasrp.tasks import pending_checks, queue_checks
 
 # Initialize a logger with a custom tag for the AA SRP application
 logger = AppLogger(my_logger=get_extension_logger(__name__))
+
+
+@permissions_required(("aasrp.manage_srp", "aasrp.manage_srp_requests"))
+@require_http_methods(["GET", "POST"])
+def check_pending(request, srp_code):
+    if not can_use_fittings(request.user):
+        return JsonResponse({"success": False}, status=403)
+    link = SrpLink.objects.filter(srp_code=srp_code).first()
+    if not link:
+        return JsonResponse({"success": False}, status=404)
+    ids = list(
+        link.srp_requests.filter(request_status=SrpRequest.Status.PENDING).values_list(
+            "pk", flat=True
+        )
+    )
+    if request.method == "POST":
+        queue_checks(link.pk, ids)
+    remaining = pending_checks(link.pk, ids)
+    return JsonResponse(
+        {
+            "success": True,
+            "remaining": remaining,
+            "message": (
+                _("Checking pending requests · %(n)s remaining") % {"n": remaining}
+                if remaining
+                else _(
+                    "Checks finished. Open any unverified requests for manual review."
+                )
+            ),
+        }
+    )
 
 
 @permission_required("aasrp.basic_access")
@@ -93,7 +127,30 @@ def srp_request_additional_information(
     review = None
     if reviewer:
         review = build_review(srp_request, request.user, request.GET.get("fit"))
-        if request.method == "POST" and review and review.get("load_items"):
+        action = request.POST.get("action", "load")
+        if request.method == "POST" and action in ("confirm", "reset"):
+            if not review or srp_request.request_status == SrpRequest.Status.APPROVED:
+                return HttpResponse(status=403)
+            choice = None
+            if action == "confirm":
+                choice = review.get("choice")
+                if (
+                    not choice
+                    or str(choice["fit"]) != request.GET.get("fit")
+                    or choice["signature"] != request.POST.get("signature")
+                ):
+                    return HttpResponse(status=409)
+                choice["reviewer"] = request.user.pk
+            updated = SrpRequest.objects.filter(
+                pk=srp_request.pk,
+                srp_link_id=srp_request.srp_link_id,
+                request_status=srp_request.request_status,
+            ).update(fit_choice=choice)
+            if not updated:
+                return HttpResponse(status=409)
+            srp_request.fit_choice = choice
+            review = build_review(srp_request, request.user)
+        elif request.method == "POST" and review and review.get("load_items"):
             load_equipment(srp_request)
             review = build_review(srp_request, request.user)
             if review and review.get("load_items"):
@@ -187,7 +244,7 @@ def srp_request_change_payout(
             # If the form is valid, update the payout amount and save the SRP request
             if form.is_valid():
                 srp_request.payout_amount = form.cleaned_data["value"]
-                srp_request.save()
+                srp_request.save(update_fields=["payout_amount"])
 
                 # Return a success response
                 return JsonResponse(data={"success": True}, safe=False)
@@ -244,7 +301,7 @@ def srp_request_approve(  # pylint: disable=too-many-locals
         )
 
         # Validate the form data
-        if not form.is_valid():
+        if form is None or not form.is_valid():
             return JsonResponse(
                 data={"success": False, "message": _("Invalid form data")}, safe=False
             )
@@ -275,12 +332,15 @@ def srp_request_approve(  # pylint: disable=too-many-locals
                     creator=request.user,
                 )
             )
+        record_approvals([srp_request], request.user)
         # Save the comments in bulk
         RequestComment.objects.bulk_create(comments)
 
         # Update the request status to approved and save the request
         srp_request.request_status = SrpRequest.Status.APPROVED
-        srp_request.save()
+        srp_request.save(
+            update_fields=["request_status", "payout_amount", "approved_review"]
+        )
 
         # Send a notification to the requester if notifications are enabled
         if not get_user_settings(user=requester).disable_notifications:
@@ -368,6 +428,7 @@ def srp_requests_bulk_approve(request: WSGIRequest, srp_code: str) -> JsonRespon
 
         # Prepare the SRP requests for bulk update
         srp_request_list = list(srp_requests)
+        record_approvals(srp_request_list, request.user)
         for srp_request in srp_request_list:
             srp_request.payout_amount = (
                 srp_request.payout_amount or srp_request.loss_amount
@@ -376,7 +437,7 @@ def srp_requests_bulk_approve(request: WSGIRequest, srp_code: str) -> JsonRespon
 
         # Perform a bulk update of the SRP requests
         SrpRequest.objects.bulk_update(
-            srp_request_list, ["payout_amount", "request_status"]
+            srp_request_list, ["payout_amount", "request_status", "approved_review"]
         )
 
         # Create comments for the status changes in bulk
@@ -472,7 +533,7 @@ def srp_request_deny(
         # Update the SRP request status to rejected and set the payout amount to zero
         srp_request.payout_amount = 0
         srp_request.request_status = SrpRequest.Status.REJECTED
-        srp_request.save()
+        srp_request.save(update_fields=["request_status", "payout_amount"])
 
         # Create comments for the status change and rejection reason
         RequestComment.objects.bulk_create(
@@ -924,8 +985,10 @@ def srp_request_change_srp_link(
                         "message": _("The pilot is not eligible for that SRP link."),
                     }
                 )
+            if srp_request.srp_link_id != new_srp_link.pk:
+                srp_request.fit_choice = None
             srp_request.srp_link = new_srp_link
-            srp_request.save()
+            srp_request.save(update_fields=["srp_link", "fit_choice"])
         except SrpRequest.DoesNotExist:
             return JsonResponse(
                 data={"success": False, "message": _("SRP request not found")},

@@ -26,6 +26,23 @@ from aasrp.tests.utils import create_fake_user
 
 
 class EquipmentTests(BaseTestCase):
+    def test_rounding_never_increases_compliance_band(self):
+        # Standard Library
+        from fractions import Fraction
+
+        # AA SRP
+        from aasrp.fit_review import _percent
+
+        for points, label in (
+            (749, 74),
+            (750, 75),
+            (899, 89),
+            (900, 90),
+            (999, 99),
+            (1000, 100),
+        ):
+            self.assertEqual(_percent(Fraction(points, 1000)), label)
+
     def test_only_equipped_racks_and_no_nested_items(self):
         actual = extract_equipment(
             [
@@ -185,7 +202,7 @@ class ReviewTests(BaseTestCase):
             category=ItemCategory.objects.create(id=8, name="Charge"),
         )
         for tid, name, flag, qty in [
-            (902, "Heavy Assault Missile Launcher II", "HiSlot0", 3),
+            (902, "Heavy Assault Missile Launcher II", "HiSlot0", 5),
             (903, "Large Shield Extender II", "MedSlot0", 1),
             (904, "Ballistic Control System II", "LoSlot1", 1),
             (905, "Medium Core Defense Field Extender II", "RigSlot0", 1),
@@ -204,7 +221,7 @@ class ReviewTests(BaseTestCase):
             )
         for tid, price, volume in [
             (901, 180000000, 1),
-            (902, 1200000, 1),
+            (902, 500000, 1),
             (903, 2000000, 1),
             (905, 4000000, 1),
         ]:
@@ -227,7 +244,7 @@ class ReviewTests(BaseTestCase):
             )
         cls.launcher = TrackedItem.objects.get(item_id=902)
         for order, price, qty, buy, structure in [
-            (111, 1400000, 2, False, cls.location.location_id),
+            (111, 700000, 4, False, cls.location.location_id),
             (112, 0.01, 99, True, cls.location.location_id),
             (113, 0.05, 99, False, 999),
             (114, 0.02, 0, False, cls.location.location_id),
@@ -242,7 +259,7 @@ class ReviewTests(BaseTestCase):
                 is_buy_order=buy,
             )
         cls.items = [
-            {"flag": 32, "item_type_id": 902, "quantity_destroyed": 1},
+            {"flag": 32, "item_type_id": 902, "quantity_destroyed": 3},
             {"flag": 30, "item_type_id": 902, "quantity_dropped": 1},
             {"flag": 27, "item_type_id": 907, "quantity_dropped": 20},
             {"flag": 21, "item_type_id": 903, "quantity_destroyed": 2},
@@ -330,7 +347,7 @@ class ReviewTests(BaseTestCase):
     def test_no_partial_recommendation_when_prices_missing(self):
         self.launcher.delete()
         response = self.client.get(self.details)
-        self.assertContains(response, "Short by 2")
+        self.assertContains(response, "Short by 4")
         self.assertNotContains(response, "data-amount=")
 
     def test_no_platinum_or_missing_location(self):
@@ -356,6 +373,8 @@ class ReviewTests(BaseTestCase):
         # Third Party
         from fittings.models import Category, Doctrine
 
+        self.link.matching_mode = SrpLink.MatchMode.SPECIFIC
+        self.link.save()
         category = Category.objects.create(name="Restricted")
         group = Group.objects.create(name="Special operations")
         category.groups.add(group)
@@ -483,7 +502,7 @@ class ReviewTests(BaseTestCase):
         self.fit.items.filter(type_id=904).delete()
         self.claim.fitted_items = extract_equipment(
             [
-                {"flag": 34, "item_type_id": 902, "quantity_destroyed": 3},
+                {"flag": 34, "item_type_id": 902, "quantity_destroyed": 5},
                 {"flag": 19, "item_type_id": 903, "quantity_dropped": 1},
                 {"flag": 94, "item_type_id": 905, "quantity_dropped": 1},
             ]
@@ -491,7 +510,7 @@ class ReviewTests(BaseTestCase):
         self.claim.save()
         review = build_review(self.claim, self.manager)
         self.assertEqual(review["differences"], 0)
-        self.assertEqual(review["amount"], 162000000)
+        self.assertEqual(review["amount"], 161300000)
         MarketOrderSnapshot.objects.filter(order_id=901).update(price=1)
         self.assertContains(self.client.get(self.details), 'data-amount="0"')
 
@@ -506,3 +525,233 @@ class ReviewTests(BaseTestCase):
         self.client.post(edit, {"staging": self.location.pk})
         self.link.refresh_from_db()
         self.assertEqual(self.link.staging_location_id, self.location.pk)
+
+    def test_generic_monthly_label_and_same_fit_shared_across_doctrines(self):
+        # Third Party
+        from fittings.models import Doctrine
+
+        other = Doctrine.objects.create(name="Another fleet")
+        other.fittings.add(self.fit)
+        self.link.fleet_doctrine = "Subcap Doctrine Only"
+        self.link.save()
+        review = build_review(self.claim, self.manager)
+        self.assertEqual(self.link.matching_mode, SrpLink.MatchMode.AUTO)
+        self.assertEqual(review["fit"], self.fit)
+        self.assertEqual(len(review["options"]), 2)
+        self.assertEqual(len(review["doctrines"]), 2)
+        self.assertFalse(review["tied"])
+        self.assertEqual(review["percent"], 75)
+        self.assertEqual(review["amount"], 160600000)
+
+    def test_selected_and_specific_scopes_do_not_expand(self):
+        # Third Party
+        from fittings.models import Doctrine
+
+        other = Doctrine.objects.create(name="Another fleet")
+        other.fittings.add(self.other)
+        edit = reverse("aasrp:edit_srp_link", args=[self.link.srp_code])
+        self.assertContains(
+            self.client.post(edit, {"matching_mode": "selected"}), "Select at least one"
+        )
+        self.assertEqual(
+            self.client.post(
+                edit, {"matching_mode": "selected", "selected_doctrines": [other.pk]}
+            ).status_code,
+            302,
+        )
+        self.link.refresh_from_db()
+        self.assertEqual(self.link.doctrine_ids, [other.pk])
+        review = build_review(self.claim, self.manager, str(self.fit.pk))
+        self.assertEqual(review["fit"], self.other)
+        self.assertNotIn("amount", review)
+        other.delete()
+        self.assertTrue(build_review(self.claim, self.manager)["unknown"])
+        self.client.post(
+            edit, {"matching_mode": "specific", "linked_doctrine": self.doctrine.pk}
+        )
+        self.link.refresh_from_db()
+        self.assertEqual(build_review(self.claim, self.manager)["fit"], self.fit)
+        self.client.post(edit, {"matching_mode": "auto"})
+        self.link.refresh_from_db()
+        self.assertIsNone(self.link.fittings_doctrine_id)
+        self.assertIsNone(self.link.doctrine_ids)
+
+    def test_tied_distinct_fits_require_confirmation_and_stale_choice_requires_review(
+        self,
+    ):
+        # Third Party
+        from fittings.models import FittingItem
+
+        self.other.items.all().delete()
+        for item in self.fit.items.all():
+            if item.type_id == 904:
+                continue
+            FittingItem.objects.create(
+                fit=self.other,
+                flag=item.flag,
+                type_id=item.type_id,
+                type_fk=item.type_fk,
+                quantity=item.quantity,
+            )
+        extra = ItemType.objects.create(pk=920, name="Variant module")
+        FittingItem.objects.create(
+            fit=self.other, flag="LoSlot3", type_fk=extra, type_id=extra.pk, quantity=1
+        )
+        review = build_review(self.claim, self.manager)
+        self.assertTrue(review["tied"])
+        self.assertNotIn("amount", review)
+        url = self.details + "?fit=" + str(self.fit.pk)
+        self.assertNotContains(self.client.get(url), "data-amount=")
+        self.assertEqual(
+            self.client.post(
+                url, {"action": "confirm", "signature": "wrong"}
+            ).status_code,
+            409,
+        )
+        saved = self.client.post(
+            url, {"action": "confirm", "signature": review["choice"]["signature"]}
+        )
+        self.assertContains(saved, 'data-amount="160600000"')
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.payout_amount, 111)
+        self.assertEqual(self.claim.fit_choice["fit"], self.fit.pk)
+        self.fit.items.filter(type_id=902).update(quantity=4)
+        self.assertNotContains(self.client.get(self.details), "data-amount=")
+        self.client.post(self.details, {"action": "reset"})
+        self.claim.refresh_from_db()
+        self.assertIsNone(self.claim.fit_choice)
+        self.assertFalse(build_review(self.claim, self.manager)["manual"])
+
+    def test_one_poor_fit_requires_explicit_choice(self):
+        self.doctrine.fittings.remove(self.other)
+        self.claim.fitted_items = self.claim.fitted_items[:1]
+        self.claim.save()
+        review = build_review(self.claim, self.manager)
+        self.assertLess(review["percent"], 75)
+        self.assertNotIn("amount", review)
+        self.assertNotContains(
+            self.client.get(self.details, {"fit": self.fit.pk}), "data-amount="
+        )
+        url = self.details + "?fit=" + str(self.fit.pk)
+        data = {"action": "confirm", "signature": review["choice"]["signature"]}
+        self.client.force_login(self.pilot)
+        self.assertNotContains(self.client.post(url, data), "data-amount=")
+        self.claim.refresh_from_db()
+        self.assertIsNone(self.claim.fit_choice)
+        self.client.force_login(self.manager)
+        self.assertContains(self.client.post(url, data), "data-amount=")
+
+    @patch("aasrp.views.ajax.notify_requester")
+    def test_approval_preserves_fit_and_price_with_access_checks(self, notify):
+        # Third Party
+        from fittings.models import Category
+        from markettracker.models import MarketOrderSnapshot
+
+        url = reverse(
+            "aasrp:ajax_srp_request_approve",
+            args=[self.link.srp_code, self.claim.request_code],
+        )
+        self.assertTrue(
+            self.client.post(
+                url, {"comment": "Reviewed"}, content_type="application/json"
+            ).json()["success"]
+        )
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.payout_amount, 111)
+        self.assertEqual(self.claim.approved_review["fit"]["pk"], self.fit.pk)
+        self.fit.items.all().delete()
+        MarketOrderSnapshot.objects.all().delete()
+        self.assertContains(self.client.get(self.details), 'data-amount="160600000"')
+        self.assertEqual(
+            self.client.post(self.details, {"action": "reset"}).status_code, 403
+        )
+        category = Category.objects.create(name="Hidden")
+        category.groups.add(Group.objects.create(name="Hidden"))
+        category.fittings.add(self.fit)
+        self.assertNotContains(self.client.get(self.details), "data-amount=")
+
+    @patch("aasrp.views.ajax.notify_requester")
+    def test_bulk_approval_freezes_only_approved_requests(self, notify):
+        url = reverse("aasrp:ajax_srp_requests_bulk_approve", args=[self.link.srp_code])
+        result = self.client.post(
+            url,
+            {"srp_request_codes": [self.claim.request_code]},
+            content_type="application/json",
+        )
+        self.assertTrue(result.json()["success"])
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.approved_review["amount"], 160600000)
+        self.assertEqual(self.claim.payout_amount, 111)
+
+    def test_cache_is_invalidated_by_changed_equipment_and_filters(self):
+        # Django
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        # AA SRP
+        from aasrp.fit_review import reviews_for
+
+        claims = [self.claim]
+        for _n in range(10):
+            claims.append(
+                SrpRequest.objects.create(
+                    ship=self.claim.ship,
+                    creator=self.pilot,
+                    character=self.claim.character,
+                    srp_link=self.link,
+                    fitted_items=self.claim.fitted_items,
+                )
+            )
+        claims = list(
+            SrpRequest.objects.select_related("srp_link").prefetch_related("insurance")
+        )
+        # Compare page sizes after Django has cached the user's permission set.
+        self.manager.get_all_permissions()
+        with CaptureQueriesContext(connection) as single:
+            reviews_for(claims[:1], self.manager)
+        with CaptureQueriesContext(connection) as ctx:
+            data = reviews_for(claims, self.manager)
+        self.assertEqual(len(ctx), len(single))
+        self.assertLessEqual(len(ctx), 9)
+        self.assertTrue(all(v["percent"] == 75 for v in data.values()))
+        self.claim.fitted_items = []
+        self.assertEqual(build_review(self.claim, self.manager)["percent"], 0)
+        self.assertEqual(reviews_for(claims, self.pilot), {})
+
+    @patch("aasrp.tasks.check_fit.apply_async")
+    def test_background_queue_is_limited_to_pending_and_deduplicated(self, submit):
+        # Django
+        from django.core.cache import cache
+
+        # AA SRP
+        from aasrp.tasks import check_fit
+
+        cache.clear()
+        url = reverse("aasrp:ajax_check_pending", args=[self.link.srp_code])
+        approved = SrpRequest.objects.create(
+            srp_link=self.link, request_status=SrpRequest.Status.APPROVED
+        )
+        self.assertEqual(self.client.get(url).json()["remaining"], 0)
+        self.assertEqual(self.client.post(url).json()["remaining"], 1)
+        self.client.post(url)
+        submit.assert_called_once_with(args=(self.link.pk, self.claim.pk), countdown=0)
+        with patch("aasrp.tasks.load_equipment") as fetch:
+            check_fit(self.link.pk, self.claim.pk)
+            check_fit(self.link.pk, approved.pk)
+            fetch.assert_not_called()
+        self.assertEqual(self.client.get(url).json()["remaining"], 0)
+        self.client.force_login(self.pilot)
+        self.assertNotEqual(self.client.post(url).status_code, 200)
+
+    def test_review_table_shows_scoped_suggestion(self):
+        url = reverse(
+            "aasrp:ajax_srp_link_view_requests_data", args=[self.link.srp_code]
+        )
+        response = self.client.post(
+            url,
+            {"draw": 1, "start": 0, "length": 10, "columns[0][searchable]": "false"},
+        )
+        cell = response.json()["data"][0][4]
+        self.assertIn("75%", cell)
+        self.assertIn("160,600,000 ISK", cell)
+        self.assertIn(self.fit.name, cell)

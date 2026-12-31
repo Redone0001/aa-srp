@@ -46,6 +46,26 @@ Section Order:
 ### Miscellaneous
 -->
 
+## 5.14.2+fork.2 - 2026-12-31
+
+### Added
+
+- Automatic fit matching for monthly SRP links. Reviewers can also limit a
+  link to selected doctrines or one specific doctrine.
+- Ranked same-hull comparisons, compliance scores and suggested ISK in the
+  request list. Reviewers can confirm or clear a choice for each loss.
+- Background checks for new requests and a **Check all pending requests**
+  action for older losses. A page shares one staging price lookup.
+- Fit and price records at approval for individual and bulk approvals.
+
+### Changed
+
+- New links use automatic matching. Migration `0014` keeps existing links on
+  their previous matching behaviour and preserves payouts.
+- Different fits tied for first, scores below 75% and alternative selections
+  require confirmation before showing suggested ISK. Shared fits count once.
+  Final payout decisions stay with reviewers.
+
 ## 5.14.2+fork.1 - 2026-12-30
 
 ### Added

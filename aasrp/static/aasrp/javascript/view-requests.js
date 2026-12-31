@@ -60,18 +60,26 @@ $(document).ready(() => {
         requester: 1,
         character: 2,
         ship: 3,
-        iskLoss: 4,
-        srpPayout: 5,
-        bonus: 6,
-        additionalInfo: 7,
-        status: 8,
-        actions: 9,
-        bulkActionsCheckbox: 10,
-        requestCode: 11, // Invisible: Request Code (for internal use, not displayed to users)
-        requestStatus: 12 // Invisible: Request Status (for internal use, not displayed to users)
+        compliance: 4,
+        iskLoss: 5,
+        srpPayout: 6,
+        bonus: 7,
+        additionalInfo: 8,
+        status: 9,
+        actions: 10,
+        bulkActionsCheckbox: 11,
+        requestCode: 12,
+        requestStatus: 13
     };
 
     const columnDefs = [
+        {
+            targets: dtColumn.compliance,
+            visible: aaSrpSettings.fitReview,
+            searchable: false,
+            orderable: false,
+            columnControl: []
+        },
         {
             targets: [
                 dtColumn.requestTime,
@@ -528,6 +536,46 @@ $(document).ready(() => {
 
         return checkedCheckboxes.map((index, checkbox) => $(checkbox)).get();
     };
+
+    // Refresh only after a saved choice or a completed batch, preserving pagination.
+    $('#srp-request-details').on('aasrp:updated', () => dt.ajax.reload(null, false));
+
+    const batchButton = document.querySelector('#aasrp-check-pending');
+    const checkPending = async (method) => {
+        batchButton.disabled = true;
+        const status = batchButton.parentElement.querySelector('[role="status"]');
+
+        try {
+            const response = await fetch(batchButton.dataset.url, {
+                method,
+                mode: 'same-origin',
+                redirect: 'error',
+                headers: {'X-CSRFToken': aaSrpSettings.csrfToken}
+            });
+
+            if (!response.ok) {
+                throw new Error(response.statusText);
+            }
+
+            const result = await response.json();
+
+            status.textContent = result.message;
+
+            if (result.remaining > 0) {
+                window.setTimeout(() => checkPending('GET'), 4000);
+
+                return;
+            }
+
+            dt.ajax.reload(null, false);
+        } catch {
+            status.textContent = batchButton.dataset.error;
+        }
+
+        batchButton.disabled = false;
+    };
+
+    batchButton?.addEventListener('click', () => checkPending('POST'));
 
     /*  Modals
     --------------------------------------------------------------------------------- */

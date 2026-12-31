@@ -11,12 +11,14 @@ from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.query import Prefetch
 from django.http import JsonResponse
 from django.http.request import HttpRequest
+from django.template.loader import render_to_string
 
 # Alliance Auth
 from allianceauth.framework.datatables import DataTablesView
 from allianceauth.services.hooks import get_extension_logger
 
 # AA SRP
+from aasrp.fit_review import reviews_for
 from aasrp.models import RequestComment, SrpRequest
 from aasrp.providers.applogger import AppLogger
 
@@ -31,6 +33,7 @@ class SrpRequestsView(PermissionRequiredMixin, DataTablesView):
     # Either permission is sufficient to view the datatable
     permission_required = ("aasrp.manage_srp", "aasrp.manage_srp_requests")
     model = SrpRequest
+    fit_template = "aasrp/partials/datatables/view-requests/column-fit.html"
 
     visible_columns = [
         (
@@ -49,6 +52,7 @@ class SrpRequestsView(PermissionRequiredMixin, DataTablesView):
             "ship__name",
             "aasrp/partials/datatables/view-requests/column-ship.html",
         ),
+        ("", fit_template),
         (
             "loss_amount",
             "aasrp/partials/datatables/view-requests/column-isk-lost.html",
@@ -94,6 +98,14 @@ class SrpRequestsView(PermissionRequiredMixin, DataTablesView):
 
         return any(user.has_perm(p) for p in perms)
 
+    def render_template(self, request, template, ctx):
+        # AA slices the queryset before rendering. Defer this column so all visible
+        # claims share a single batch of doctrine, equipment and market queries.
+        if template == self.fit_template:
+            self.page_claims.append(ctx["row"])
+            return ""
+        return super().render_template(request, template, ctx)
+
     def handle_request(
         self, request: HttpRequest, params: dict, *args, **kwargs
     ) -> JsonResponse:
@@ -112,8 +124,16 @@ class SrpRequestsView(PermissionRequiredMixin, DataTablesView):
         :rtype: JsonResponse
         """
 
+        self.page_claims = []
         response = super().handle_request(request, params, *args, **kwargs)
         response_data = json.loads(response.content)
+        reviews = reviews_for(self.page_claims, request.user)
+        col = self.columns.index(("", self.fit_template))
+        for row, claim in zip(response_data["data"], self.page_claims, strict=True):
+            if review := reviews.get(claim.pk):
+                row[col] = render_to_string(
+                    self.fit_template, {"row": claim, "review": review}
+                )
         response_data["summary"] = self._get_summary(srp_code=str(kwargs["srp_code"]))
 
         return JsonResponse(response_data)
@@ -181,6 +201,7 @@ class SrpRequestsView(PermissionRequiredMixin, DataTablesView):
             self.model.objects.filter(srp_link__srp_code__iexact=srp_code)
             .prefetch_related(
                 "srp_link",
+                "insurance",
                 "srp_link__creator",
                 "srp_link__creator__profile__main_character",
                 "character",

@@ -97,22 +97,37 @@ also meet the group requirement to claim. If all selected groups are deleted,
 the link stays restricted until an editor selects new groups or reopens it.
 Restricted Discord team alerts direct staff to the SRP dashboard.
 
-With **Fittings**, select a **Fittings doctrine** or leave it blank to match
-the fleet doctrine label by a unique, case-insensitive name. With **Market
-Tracker**, choose the **Staging market**. SRP can also use the default active
-structure or the only active structure. An unavailable saved selection must
-be replaced before it can be used again.
+#### Monthly links and fit matching
 
-1. Open a fleet's requests and click **Review fit** beside the ship. Reviewers
-   need `fittings.access_fittings` and access to the relevant categories.
-   For older requests, **Load killmail equipment** retrieves and saves the
-   equipment if the killmail can be verified.
-2. Check the highlighted differences. SRP picks the accessible fit for the
-   lost hull with the fewest missing and extra units. You can compare another
-   variant. Matching uses item type and rack, so moving a module between high
-   slots is fine. Quantities are capped at the doctrine requirement per rack.
-   Only high, mid, low, rig and subsystem items qualify. Cargo, charges,
-   drones, wrong modules and excess units contribute nothing.
+With **Fittings**, set **Fit matching** when creating or editing a link.
+Reviewers need `fittings.access_fittings` and access to the relevant categories.
+
+- **Automatic matching** is the default for new links. One monthly link can
+  cover every fleet. Each loss is compared with accessible doctrine fits for
+  its hull, regardless of the free-text doctrine label.
+- **Selected doctrines** limits the search to one or more doctrines.
+- **Specific doctrine** pins a doctrine or looks up the fleet doctrine label
+  by a unique, case-insensitive name. Existing links keep this behaviour on
+  upgrade. Edit a monthly link to enable automatic matching.
+
+With **Market Tracker**, choose the **Staging market**. SRP can also use the
+default active structure or the only active structure.
+
+1. Open the link's requests. New requests are checked in the background.
+   **Check all pending requests** queues remaining checks and retrieves missing
+   equipment from verified killmails. **Review fit** opens one comparison.
+2. Compare the ranked fits and highlighted differences. The score is twice the
+   matched quantity divided by the sum of fitted and required quantities.
+   Moving modules within a rack is fine. Only high, mid, low, rig and subsystem
+   items qualify. Each quantity is capped at one fit's requirement per rack.
+   Cargo, charges, drones, wrong modules and excess units contribute nothing
+   to the suggested payment.
+
+   A perfect match scores 100%. Minor differences score 90–99% and partial
+   matches score 75–89%. Below 75%, when different fits tie for first place,
+   or when choosing an alternate, use **Confirm this fit** before pricing.
+   A fit shared by multiple doctrines counts once. A changed or inaccessible
+   selection needs review. Hulls without an accessible fit need manual pricing.
 3. With `markettracker.basic_access`, SRP fills each quantity from the cheapest
    available sell orders in the selected structure's saved snapshot. It uses
    the Platinum quote stored with the claim.
@@ -123,9 +138,13 @@ be replaced before it can be used again.
    minimum of zero. Missing stock, prices or insurance require manual review.
    The recommendation leaves approval, bonuses and the saved payout unchanged.
 
-This fork adds migration `0013_restricted_links_and_fit_review`. Run migrations
-and collect static files when installing the fork. Existing links remain open.
-Both integrations are optional. To exercise Market Tracker in the test project,
+   When a reviewer approves a request, SRP saves the available fit comparison
+   and price breakdown. Existing approvals keep their original payouts.
+
+Run migrations through `0014_automatic_fit_matching`, collect static files and
+reload the web and Celery workers. Both integrations are optional. For shared
+progress and comparison caching, use the same Django cache for web and workers.
+To exercise Market Tracker in the test project,
 install its dependencies and set `AASRP_TEST_MARKETTRACKER=1`. Set
 `AASRP_TEST_FITTINGS=0` to test without either integration.
 

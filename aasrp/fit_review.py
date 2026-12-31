@@ -1,21 +1,30 @@
 """Compare a killmail with one doctrine fit and quote the eligible replacement parts."""
 
 # Standard Library
-from collections import Counter
+import json
+from collections import Counter, defaultdict
 from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
+from hashlib import sha256
 
 # Third Party
 from eve_sde.models import ItemType
 
 # Django
 from django.apps import apps
+from django.core.cache import cache
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db.models import prefetch_related_objects
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 # AA SRP
 from aasrp.integrations import (
     can_use_fittings,
+    can_use_market,
+    candidate_fits,
     doctrine_for_link,
-    fits_for,
+    doctrines_for,
     staging_for_link,
 )
 
@@ -131,25 +140,18 @@ def quote(rows, orders):
             row["cost"] = cost
 
 
-def _price_review(review, claim, location):
+def _price_review(review, claim, location, orders):
     rows = review["rows"]
     hull = {"type_id": claim.ship_id, "eligible": 1}
     parts = [hull, *rows]
-    type_ids = {row["type_id"] for row in parts if row["eligible"]}
-    orders = (
-        apps.get_model("markettracker", "MarketOrderSnapshot")
-        .objects.filter(
-            tracked_item__location=location,
-            structure_id=location.location_id,
-            tracked_item__item_id__in=type_ids,
-            is_buy_order=False,
-            price__gt=0,
-            volume_remain__gt=0,
-        )
-        .order_by("price", "order_id")
-        .values_list("tracked_item__item_id", "volume_remain", "price")
+    quote(
+        parts,
+        (
+            tier
+            for row_id in {p["type_id"] for p in parts}
+            for tier in orders.get(row_id, ())
+        ),
     )
-    quote(parts, orders)
     review.update(location=location, hull=hull)
     platinum = next(
         (
@@ -164,102 +166,314 @@ def _price_review(review, claim, location):
         review["deduction"] = Decimal(str(platinum.insurance_payout)) - Decimal(
             str(platinum.insurance_cost)
         )
-    missing = [part for part in parts if part.get("short")]
-    if missing:
-        review["shortage"] = True
-    else:
+    review["shortage"] = any(part.get("short") for part in parts)
+    if not any(row.get("short") for row in rows):
         fitted = sum((row.get("cost", 0) for row in rows), Decimal(0))
         review["fitted_total"] = fitted
-        if platinum:
+        if platinum and not review["shortage"]:
             net = hull["cost"] + fitted - review["deduction"]
             review["amount"] = max(
                 0, int(net.quantize(Decimal(1), rounding=ROUND_HALF_UP))
             )
 
 
-def build_review(claim, user, selected_fit=None):
-    """Read the current fit, sell snapshot and saved insurance without changing a payout."""
-    if not can_use_fittings(user):
-        return None
-    link = claim.srp_link
-    doctrine = doctrine_for_link(user, link)
-    if not doctrine:
-        return {
-            "error": _(
-                "No accessible doctrine matched this link. Choose one in Edit SRP link."
+def _order_book(location, ids):
+    """Read one staging snapshot per page. Each loss gets its own stock calculation."""
+    orders = defaultdict(list)
+    if location and ids:
+        tiers = (
+            apps.get_model("markettracker", "MarketOrderSnapshot")
+            .objects.filter(
+                tracked_item__location=location,
+                structure_id=location.location_id,
+                tracked_item__item_id__in=ids,
+                is_buy_order=False,
+                price__gt=0,
+                volume_remain__gt=0,
             )
-        }
-    review = {"doctrine": doctrine}
-    fits = list(fits_for(user, doctrine, claim.ship_id))
-    if not fits:
-        return dict(
-            review,
-            error=_("This hull has no fit in the linked doctrine. Review it manually."),
+            .order_by("price", "order_id")
+            .values_list("tracked_item__item_id", "volume_remain", "price")
         )
-    if claim.fitted_items is None:
-        return dict(
-            review,
-            load_items=bool(claim.killmail_id),
-            error=_("This request has no saved equipment list."),
-        )
+        for tier in tiers:
+            orders[tier[0]].append(tier)
+    return orders
 
-    actual = Counter(
-        {
-            (item["rack"], item["type_id"]): item["quantity"]
-            for item in claim.fitted_items
-        }
+
+def _signature(counts):
+    return sha256(repr(sorted(counts.items())).encode()).hexdigest()
+
+
+def _equipment(claim):
+    return Counter(
+        {(i["rack"], i["type_id"]): i["quantity"] for i in claim.fitted_items or []}
     )
-    variants = [(fit, _fit_items(fit)) for fit in fits]
-    ids = {tid for _, tid in actual}
-    for _fit, expected in variants:
-        ids.update(tid for _, tid in expected)
+
+
+def prepare_comparisons(claims, fits):
+    """Cache only numeric intersections. Re-evaluate visibility, scope and prices on every request."""
+    actual = {c.pk: _equipment(c) for c in claims}
+    expected = {f.pk: _fit_items(f) for f in fits}
+    sets = [*actual.values(), *expected.values()]
+    ids = {tid for items in sets for _, tid in items}
     types = {
         pk: (name, category)
         for pk, name, category in ItemType.objects.filter(pk__in=ids).values_list(
             "pk", "name", "group__category_id"
         )
     }
-    # Charges can share the module's actual inventory flag, even outside nested items.
-    excluded = {tid for tid, (_, category) in types.items() if category in (8, 18)}
-    for quantities in [actual, *(items for _, items in variants)]:
+    # Top-level charges sometimes have the same inventory flag as their launcher.
+    excluded = {pk for pk, (_, category) in types.items() if category in (8, 18)}
+    for quantities in sets:
         for key in list(quantities):
             if key[1] in excluded:
                 del quantities[key]
 
-    def distance(candidate):
-        fit, expected = candidate
-        missing, extra = (expected - actual).total(), (actual - expected).total()
-        return missing + extra, -(expected & actual).total(), fit.pk
+    by_hull = defaultdict(list)
+    for fit in fits:
+        if expected[fit.pk]:
+            by_hull[fit.ship_type_id].append(
+                (fit, expected[fit.pk], _signature(expected[fit.pk]))
+            )
+    pairs = {}
+    for claim in claims:
+        if claim.fitted_items is None:
+            continue
+        lost = actual[claim.pk]
+        sig = _signature(lost)
+        for fit, need, required_sig in by_hull[claim.ship_id]:
+            key = f"aasrp:match:1:{sig}:{required_sig}"
+            pairs[claim.pk, fit.pk] = (key, lost, need)
+    hits = cache.get_many([v[0] for v in pairs.values()]) if pairs else {}
+    misses = {}
+    scores = {}
+    for pair, (key, lost, need) in pairs.items():
+        if key not in hits:
+            hits[key] = misses[key] = (lost & need).total()
+        # Sørensen–Dice coefficient over module counts. Compare exact fractions, never rounded labels.
+        scores[pair] = Fraction(2 * hits[key], lost.total() + need.total())
+    if misses:
+        cache.set_many(misses, timeout=86400)
+    return actual, by_hull, scores, types
 
-    variants.sort(key=distance)
-    fit, expected = next(
-        (pair for pair in variants if str(pair[0].pk) == selected_fit), variants[0]
+
+def _scope(link, user):
+    docs = doctrines_for(user)
+    if link.matching_mode == link.MatchMode.AUTO:
+        return docs
+    if link.matching_mode == link.MatchMode.SELECTED:
+        return docs.filter(pk__in=link.doctrine_ids or [])
+    doc = doctrine_for_link(user, link)
+    return docs.filter(pk=doc.pk) if doc else docs.none()
+
+
+def _percent(score):
+    # Never label a near-perfect fit as 100%, or round past a manual-review boundary.
+    percent = round(100 * score)
+    for bound in (100, 90, 75):
+        if score * 100 < bound:
+            percent = min(percent, bound - 1)
+    return percent
+
+
+def _review_one(claim, variants, scores, actual, types, selected_fit):
+    ranked = sorted(variants, key=lambda v: (-scores[claim.pk, v[0].pk], v[0].pk))
+    best = ranked[0]
+    best_score = scores[claim.pk, best[0].pk]
+    tied = any(
+        scores[claim.pk, f.pk] == best_score and need != best[1]
+        for f, need, sig in ranked[1:]
     )
+    chosen = claim.fit_choice or {}
+    confirmed = next(
+        (
+            v
+            for v in ranked
+            if chosen.get("fit") == v[0].pk
+            and chosen.get("signature") == v[2]
+            and chosen.get("link") == claim.srp_link_id
+        ),
+        None,
+    )
+    current = next(
+        (v for v in ranked if str(v[0].pk) == str(selected_fit)), confirmed or best
+    )
+    fit, expected, sig = current
+    score = scores[claim.pk, fit.pk]
+    saved = current is confirmed
+    preview = current is not (confirmed or best)
+    manual = not saved and (preview or tied or score < Fraction(3, 4) or bool(chosen))
     rows = compare(expected, actual)
     for row in rows:
         row["name"] = types.get(row["type_id"], (None,))[0] or _("Type %(id)s") % {
             "id": row["type_id"]
         }
-    review.update(
+    options = [
+        {
+            "fit": f,
+            "percent": _percent(scores[claim.pk, f.pk]),
+            "closest": scores[claim.pk, f.pk] == best_score,
+            "doctrines": f.visible_doctrines,
+        }
+        for f, need, signature in ranked
+    ]
+    return dict(
         fit=fit,
-        fits=[pair[0] for pair in variants],
+        doctrine=fit.visible_doctrines[0],
+        doctrines=fit.visible_doctrines,
+        options=options,
         rows=rows,
-        differences=sum(row["different"] for row in rows),
+        differences=sum(r["different"] for r in rows),
+        percent=_percent(score),
+        matched=sum(r["eligible"] for r in rows),
+        expected=expected.total(),
+        actual=actual.total(),
+        confirmed=saved,
+        preview=preview,
+        tied=tied,
+        manual=manual,
+        stale=bool(chosen and not confirmed),
+        choice={"link": claim.srp_link_id, "fit": fit.pk, "signature": sig},
+        has_choice=bool(chosen),
+        can_choose=claim.request_status != claim.Status.APPROVED,
     )
-    if not apps.is_installed("markettracker") or not user.has_perm(
-        "markettracker.basic_access"
-    ):
-        review["market_error"] = _("Staging prices require Market Tracker access.")
-    elif location := staging_for_link(user, link):
-        _price_review(review, claim, location)
-    else:
-        review["market_error"] = _(
-            "Select an active staging structure in Edit SRP link."
+
+
+def approval_snapshot(review):
+    """Freeze a review independently of the amount the officer actually approved."""
+    if not review or not review.get("fit") or review.get("manual"):
+        return None
+    data = {
+        key: review[key]
+        for key in (
+            "rows",
+            "percent",
+            "matched",
+            "expected",
+            "actual",
+            "differences",
+            "confirmed",
+            "shortage",
+            "hull",
+            "fitted_total",
+            "deduction",
+            "amount",
         )
-    return review
+        if key in review
+    }
+    for key in ("fit", "doctrine", "location"):
+        if key in review:
+            obj = review[key]
+            data[key] = {"pk": obj.pk, "name": obj.name}
+    if level := review.get("platinum"):
+        data["platinum"] = {
+            "insurance_cost": level.insurance_cost,
+            "insurance_payout": level.insurance_payout,
+        }
+    data["frozen"] = True
+    data["recorded"] = timezone.now().isoformat()
+    return json.loads(json.dumps(data, cls=DjangoJSONEncoder))
 
 
-def load_equipment(claim):
+def _historical(claim, visible, user):
+    saved = claim.approved_review
+    if not saved:
+        return {"error": _("No fit review was recorded at approval.")}
+    if (saved["fit"]["pk"], saved["doctrine"]["pk"]) not in visible:
+        return {"error": _("The recorded fit is no longer accessible.")}
+    snapshot = dict(saved)
+    if not can_use_market(user):
+        for k in (
+            "amount",
+            "location",
+            "platinum",
+            "deduction",
+            "hull",
+            "fitted_total",
+        ):
+            snapshot.pop(k, None)
+        snapshot["rows"] = [
+            {k: v for k, v in row.items() if k not in ("cost", "short")}
+            for row in saved["rows"]
+        ]
+    if "location" not in snapshot:
+        snapshot["market_error"] = _("No accessible price breakdown was recorded.")
+    return snapshot
+
+
+def reviews_for(claims, user, selected_fit=None):
+    """Review one link's current page in batches without fetching killmails."""
+    if not claims or not can_use_fittings(user):
+        return {}
+    link = claims[0].srp_link
+    docs = _scope(link, user)
+    pending = [c for c in claims if c.request_status != c.Status.APPROVED]
+    fits = (
+        list(candidate_fits(user, docs, {c.ship_id for c in pending}))
+        if pending
+        else []
+    )
+    actual, by_hull, scores, types = prepare_comparisons(pending, fits)
+    location = staging_for_link(user, link) if pending else None
+    ids = {c.ship_id for c in pending if c.fitted_items is not None}
+    ids.update(tid for items in actual.values() for _, tid in items)
+    book = _order_book(location, ids)
+    frozen_hulls = {c.ship_id for c in claims if c.approved_review}
+    visible = set()
+    if frozen_hulls:
+        visible = {
+            (f.pk, d.pk)
+            for f in candidate_fits(user, doctrines_for(user), frozen_hulls)
+            for d in f.visible_doctrines
+        }
+    result = {}
+    for c in claims:
+        if c.request_status == c.Status.APPROVED:
+            result[c.pk] = _historical(c, visible, user)
+        elif not by_hull[c.ship_id]:
+            result[c.pk] = {
+                "error": _(
+                    "No accessible doctrine fit for this hull. Review it manually."
+                ),
+                "unknown": True,
+            }
+        elif c.fitted_items is None:
+            result[c.pk] = {
+                "load_items": bool(c.killmail_id),
+                "error": _("This request has no saved equipment list."),
+            }
+        else:
+            review = _review_one(
+                c, by_hull[c.ship_id], scores, actual[c.pk], types, selected_fit
+            )
+            if review["manual"]:
+                review["market_error"] = _("Confirm a fit to calculate suggested SRP.")
+            elif not can_use_market(user):
+                review["market_error"] = _(
+                    "Staging prices require Market Tracker access."
+                )
+            elif location:
+                _price_review(review, c, location, book)
+            else:
+                review["market_error"] = _(
+                    "Select an active staging structure in Edit SRP link."
+                )
+            result[c.pk] = review
+    return result
+
+
+def build_review(claim, user, selected_fit=None):
+    return reviews_for([claim], user, selected_fit).get(claim.pk)
+
+
+def record_approvals(claims, user):
+    if can_use_fittings(user):
+        prefetch_related_objects(claims, "srp_link", "insurance")
+    reviews = reviews_for(claims, user)
+    for claim in claims:
+        claim.approved_review = approval_snapshot(reviews.get(claim.pk))
+
+
+def retrieve_equipment(claim):
     """Explicit, one-time retrieval for old requests. Do not recalculate the loss."""
     # AA SRP
     from aasrp.managers import SrpRequestManager
@@ -294,8 +508,16 @@ def load_equipment(claim):
         equipment = extract_equipment(victim.get("items"))
     except (ValueError, KeyError, TypeError):
         return
+    return equipment
+
+
+def load_equipment(claim):
+    equipment = retrieve_equipment(claim)
     if equipment is not None:
-        type(claim).objects.filter(pk=claim.pk, fitted_items__isnull=True).update(
-            fitted_items=equipment
-        )
+        type(claim).objects.filter(
+            pk=claim.pk,
+            fitted_items__isnull=True,
+            srp_link_id=claim.srp_link_id,
+            request_status=claim.request_status,
+        ).update(fitted_items=equipment)
         claim.refresh_from_db(fields=["fitted_items"])

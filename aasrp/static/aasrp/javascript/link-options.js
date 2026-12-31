@@ -1,6 +1,23 @@
 document.addEventListener('DOMContentLoaded', () => {
     'use strict';
 
+    const mode = document.querySelector('.aa-srp #id_matching_mode');
+
+    if (mode) {
+        const toggle = () => {
+            for (const [selector, value] of [['#id_linked_doctrine', 'specific'], ['#id_selected_doctrines', 'selected']]) {
+                const container = document.querySelector(selector)?.closest('.mb-3');
+
+                if (container) {
+                    container.hidden = mode.value !== value;
+                }
+            }
+        };
+
+        mode.addEventListener('change', toggle);
+        toggle();
+    }
+
     const field = document.querySelector('.aa-srp .aasrp-audience');
 
     if (!field) {

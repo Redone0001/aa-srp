@@ -15,6 +15,11 @@ from aasrp.views.datatables import dashboard, view_own_requests, view_requests
 
 urls = [
     path(
+        "srp-link/<str:srp_code>/check-pending/",
+        ajax.check_pending,
+        name="ajax_check_pending",
+    ),
+    path(
         "srp-link-data/active/",
         dashboard.DashboardSrpLinksView.as_view(),
         name="ajax_dashboard_srp_links_data",

@@ -1,6 +1,6 @@
 {% extends "aasrp/base.html" %}
 
-{% load i18n %}
+{% load aasrp i18n %}
 
 {% block page_title %}
     {% translate "SRP requests" %} » {% translate "Ship Replacement" %}
@@ -33,6 +33,7 @@
 {% endblock extra_css %}
 
 {% block extra_javascript %}
+    {% show_fit_review request.user as fit_review %}
     {% translate "Request status" as translateRequestStatus %}
     {% translate "Ship" as translateShip %}
     {% translate "Character" as translateCharacter %}
@@ -55,6 +56,7 @@
          * passing some settings to our JS
          */
         const aaSrpJsSettingsOverride = {
+            fitReview: {{ fit_review|yesno:"true,false" }},
             srpCode: '{{ srp_link.srp_code }}',
             csrfToken: '{{ csrf_token }}',
             url: {

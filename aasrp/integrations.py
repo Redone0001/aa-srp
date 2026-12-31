@@ -2,7 +2,7 @@
 
 # Django
 from django.apps import apps
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 
 def can_use_fittings(user):
@@ -32,9 +32,11 @@ def doctrine_for_link(user, link):
     return matches[0] if len(matches) == 1 else None
 
 
-def fits_for(user, doctrine, ship_id):
-    """Apply Fittings' access rules to the fit itself and all its doctrines."""
-    fits = doctrine.fittings.filter(ship_type_id=ship_id)
+def candidate_fits(user, doctrines, ship_ids):
+    """Fetch each fit once, with only the allowed doctrine memberships attached."""
+    fits = apps.get_model("fittings", "Fitting").objects.filter(
+        ship_type_id__in=ship_ids, doctrines__in=doctrines
+    )
     if not user.has_perm("fittings.manage"):
         categories = apps.get_model("fittings", "Category").objects.filter(
             Q(groups__isnull=True) | Q(groups__in=user.groups.all())
@@ -49,13 +51,28 @@ def fits_for(user, doctrine, ship_id):
             | Q(category__in=categories)
             | Q(doctrines__category__in=categories)
         ).distinct()
-    return fits.prefetch_related("items").order_by("pk")
+    return (
+        fits.distinct()
+        .prefetch_related(
+            "items",
+            Prefetch("doctrines", queryset=doctrines, to_attr="visible_doctrines"),
+        )
+        .order_by("pk")
+    )
+
+
+def fits_for(user, doctrine, ship_id):
+    return candidate_fits(user, doctrines_for(user).filter(pk=doctrine.pk), [ship_id])
+
+
+def can_use_market(user):
+    return apps.is_installed("markettracker") and user.has_perm(
+        "markettracker.basic_access"
+    )
 
 
 def staging_locations(user):
-    if not apps.is_installed("markettracker") or not user.has_perm(
-        "markettracker.basic_access"
-    ):
+    if not can_use_market(user):
         return None
     return (
         apps.get_model("markettracker", "TrackedLocation")

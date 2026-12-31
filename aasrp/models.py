@@ -107,6 +107,11 @@ class SrpLink(models.Model):
         CLOSED = "Closed", _("Closed")
         COMPLETED = "Completed", _("Completed")
 
+    class MatchMode(models.TextChoices):
+        AUTO = "auto", _("Automatic matching")
+        SELECTED = "selected", _("Selected doctrines")
+        SPECIFIC = "specific", _("Specific doctrine")
+
     srp_name = models.CharField(max_length=254, default="", verbose_name=_("SRP name"))
     srp_status = models.CharField(
         max_length=9,
@@ -128,6 +133,13 @@ class SrpLink(models.Model):
     )
     # Optional applications must not be dependencies of SRP migrations.
     fittings_doctrine_id = models.PositiveBigIntegerField(null=True, editable=False)
+    matching_mode = models.CharField(
+        max_length=10,
+        choices=MatchMode.choices,
+        default=MatchMode.AUTO,
+        db_default=MatchMode.AUTO,
+    )
+    doctrine_ids = models.JSONField(null=True, editable=False)
     staging_location_id = models.PositiveBigIntegerField(null=True, editable=False)
 
     objects = SrpLinkQuerySet.as_manager()
@@ -438,6 +450,8 @@ class SrpRequest(models.Model):
     )
     # None means the killmail did not include equipment. [] means an empty hull.
     fitted_items = models.JSONField(null=True, editable=False)
+    fit_choice = models.JSONField(null=True, editable=False)
+    approved_review = models.JSONField(null=True, editable=False)
     post_time = models.DateTimeField(
         default=timezone.now, verbose_name=_("Request time")
     )

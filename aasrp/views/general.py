@@ -48,6 +48,7 @@ from aasrp.helper.notification import notify_srp_team
 from aasrp.helper.user import get_user_settings
 from aasrp.models import Insurance, RequestComment, Setting, SrpLink, SrpRequest
 from aasrp.providers.applogger import AppLogger
+from aasrp.tasks import queue_checks
 
 # Initialize a logger with a custom tag for the AA SRP application
 logger = AppLogger(my_logger=get_extension_logger(__name__))
@@ -482,6 +483,10 @@ def _save_srp_request(  # pylint: disable=too-many-arguments, too-many-positiona
                     for level in insurance_information.levels
                 ]
             )
+
+        transaction.on_commit(
+            lambda: queue_checks(srp_link.pk, [srp_request.pk]), robust=True
+        )
 
     # Log the creation of the SRP request
     logger.info(

@@ -1,0 +1,8 @@
+{% load i18n %}
+<span class="aasrp-compliance {% if review.percent < 75 %}is-poor{% elif review.percent < 90 %}is-partial{% endif %}">
+    {{ review.percent }}% ·
+    {% if review.percent == 100 %}{% translate "Perfect match" %}
+    {% elif review.percent >= 90 %}{% translate "Minor differences" %}
+    {% elif review.percent >= 75 %}{% translate "Partial match" %}
+    {% else %}{% translate "Poor match" %}{% endif %}
+</span>
