@@ -77,8 +77,7 @@ $(document).ready(() => {
             targets: dtColumn.compliance,
             visible: aaSrpSettings.fitReview,
             searchable: false,
-            orderable: false,
-            columnControl: []
+            orderable: false
         },
         {
             targets: [
@@ -95,6 +94,7 @@ $(document).ready(() => {
         // Remove column control from these columns completely
         {
             targets: [
+                dtColumn.compliance,
                 dtColumn.status,
                 dtColumn.actions,
                 dtColumn.bulkActionsCheckbox

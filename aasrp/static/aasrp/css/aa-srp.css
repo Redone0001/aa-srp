@@ -138,6 +138,30 @@
 }
 
 .aa-srp {
+    .btn-group-aasrp-request-status-filter {
+        .btn-check + .btn {
+            background-color: var(--bs-body-bg);
+            border-color: var(--bs-body-color);
+            color: var(--bs-body-color);
+        }
+
+        .btn-check + .btn:hover {
+            text-decoration: underline;
+        }
+
+        .btn-check:checked + .btn {
+            background-color: var(--bs-body-color);
+            color: var(--bs-body-bg);
+            font-weight: 700;
+        }
+
+        .btn-check:focus-visible + .btn {
+            outline: 2px solid var(--bs-body-color);
+            outline-offset: 2px;
+            z-index: 3;
+        }
+    }
+
     .aasrp-fit-cell {
         align-items: flex-start;
         display: flex;
